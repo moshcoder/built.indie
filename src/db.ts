@@ -14,7 +14,15 @@ import type { Pricing, Profile, Stack, Video } from './fetch.js'
 import { inferTags } from './tags.js'
 
 /** What a product says about itself in the other LogicSRC files: OpenStack.md, OpenSaaS, OpenIcon. */
-export type Extras = { stack: Stack | null; pricing: Pricing | null; openicon: string | null }
+export type Extras = {
+  stack: Stack | null
+  pricing: Pricing | null
+  openicon: string | null
+  /** A category key from browse.ts CATEGORIES, chosen by the model when the listing came in through bulk submit; filed first. */
+  category?: string | null
+  /** How the listing arrived: 'bulk' for /launch/bulk (@profullstack/bulk-submit). Absent for a one-URL launch. */
+  source?: string | null
+}
 
 export type Status = 'draft' | 'live' | 'hidden'
 
@@ -345,6 +353,11 @@ export class Store {
 
   byUrl(url: string): Product | null {
     return this.toProduct(this.db.query("SELECT * FROM products WHERE url_key = ? AND status != 'hidden' ORDER BY created_at LIMIT 1").get(Store.urlKey(url)))
+  }
+
+  /** Is this site's homepage listed in any state (draft, live or taken down)? Bulk submit skips it then. */
+  hasHomepage(url: string): boolean {
+    return Boolean(this.db.query('SELECT 1 FROM products WHERE url_key = ? LIMIT 1').get(Store.urlKey(url)))
   }
 
   /** The live listing for a site's homepage (any page of it), for badges that only know the site: its homepage listing first, else any listing on that host. */

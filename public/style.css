@@ -269,3 +269,15 @@ table.earn td.pts { color: var(--gold); font-weight: 700; white-space: nowrap; }
 /* A checkbox with its sentence beside it (the Adult (18+) choice on the launch form). */
 label.check{display:flex;gap:.5rem;align-items:baseline;font-weight:400;margin:.6rem 0}
 label.check input{width:auto;flex:none}
+
+/* /launch/bulk: @profullstack/bulk-submit's widget (its rules sit in @layer components, so these win). */
+.bulk-submit{--bs-accent:var(--accent);--bs-pass:var(--ok);--bs-fail:var(--fail);--bs-flag:var(--warn);--bs-bg:var(--bg);--bs-fg:var(--text);--bs-muted:var(--muted);--bs-border:var(--line);--bs-radius:10px;max-width:none;padding:1.5rem 0 0;background:transparent}
+.bulk-submit h1{font-size:1.9rem;letter-spacing:-.02em}
+.bulk-submit textarea{background:var(--panel);min-height:11rem;font:.9rem/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.bulk-submit button{background:var(--accent);color:var(--accent-ink);font-weight:700;padding:.75rem 1.2rem;width:auto}
+.bulk-submit li{background:var(--panel);margin:0}
+.bulk-submit .bs-why a{color:var(--accent)}
+.bulk-steps{margin-top:1.5rem}
+.bulk-link{margin:.25rem 0 1rem}
+.bulk-link svg{width:1em;height:1em;vertical-align:-.12em}
+.bulk-steps code,.bulk-note code{word-break:normal;white-space:nowrap}

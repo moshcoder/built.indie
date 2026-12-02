@@ -37,6 +37,16 @@ export const CATEGORIES: Category[] = [
   { key: 'hosting', label: 'Hosting & infrastructure', words: ['hosting', 'server', 'servers', 'vps', 'dns', 'domains', 'domain names', 'cloud', 'seedbox', 'bare metal', 'cdn', 'deploy', 'deployment', 'infrastructure'] },
 ]
 const OTHER: Category = { key: 'other', label: 'Other', words: [] }
+
+/** A category key from its label ("Developer tools" -> developer-tools), or null; 'other' for Other. */
+export function categoryKey(label: string | null | undefined): string | null {
+  const want = String(label ?? '').trim().toLowerCase()
+  if (!want) return null
+  return [...CATEGORIES, OTHER].find((c) => c.label.toLowerCase() === want || c.key === want)?.key ?? null
+}
+
+/** The labels a model may file a listing under: the fixed categories, then Other. */
+export const categoryLabels = () => [...CATEGORIES.map((c) => c.label), OTHER.label]
 /**
  * Adult (18+) is the one category that is never read from a listing's words: the
  * submitter picks it or staff set it (products.category), and nothing here can
@@ -56,9 +66,12 @@ const MATCHERS = CATEGORIES.map((c) => ({ key: c.key, re: new RegExp(`(?:^|[^a-z
  * what it is; the description only breaks ties, so a passing mention of
  * "payments" in a long paragraph does not file a music site under finance.
  */
-export function categorize(p: Pick<Product, 'tags' | 'name' | 'tagline' | 'description'> & { category?: string | null }): string[] {
+export function categorize(p: Pick<Product, 'tags' | 'name' | 'tagline' | 'description'> & { category?: string | null; extras?: { category?: string | null } | null }): string[] {
   // An adult listing is in Adult (18+) and nowhere else; no other listing can land there.
   if (isAdult(p)) return [ADULT]
+  // A bulk-submitted listing carries the category the model picked from this list: it is filed there first.
+  const picked = p.extras?.category
+  if (picked && CATEGORIES.some((c) => c.key === picked)) return [picked, ...categorize({ ...p, extras: null }).filter((k) => k !== picked && k !== OTHER.key)].slice(0, 3)
   const strong = ` ${[...p.tags, p.name, p.tagline].join(' · ').toLowerCase()} `
   const weak = ` ${p.description.toLowerCase()} `
   const scored = MATCHERS.map((m) => ({ key: m.key, score: 3 * (strong.match(m.re)?.length ?? 0) + Math.min(2, weak.match(m.re)?.length ?? 0) }))

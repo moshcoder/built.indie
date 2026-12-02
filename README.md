@@ -66,6 +66,26 @@ claude mcp add builtindie -- bunx @profullstack/builtindie mcp
 
 The web app is a PWA (manifest + service worker). The JSON API is under `/api/v1` and documented at `/help`; the OpenSite index calls are `GET /api/v1/sites?url=` and `POST /api/v1/sites`.
 
+## Bulk launch (0.11.0)
+
+`/launch/bulk` (linked from `/submit`): paste one domain or a thousand and walk away. Each one runs through [@profullstack/bulk-submit](https://github.com/profullstack/bulk-submit) with no human step, the Unraid Community Apps submit flow (Validate, Scan, Submit) without the person clicking through it:
+
+- **validate**: DNS, every resolved address and redirect hop public (SSRF guard), HTTPS answering HTML, not parked or for sale, not already listed in any state (a taken-down listing is never brought back);
+- **scan**: ThreatCrush reputation, adult content and `noindex` (all three reject; adult sites launch one at a time, signed in, in Adult (18+));
+- **enrich**: one AI call (c0mpute first, then OpenAI/Anthropic via `@profullstack/ai-providers`) for a one-line and a 2 to 4 sentence description, a category from our own 21 (+ Other), tags and a quality score (under 35 or spam is rejected), and a 1280x800 screenshot from our headless Chrome;
+- **publish**: `service.bulkLaunch` reads the site like any launch (logo, card, `llms.txt`, OpenSite, OpenProfile, OpenStack), reuses that screenshot, lays the model's words, tags and category over it, and puts it live and unclaimed (`extras.source = "bulk"`, `extras.category` filed first). IndexNow (Bing, Yandex) when `INDEXNOW_KEY` is set.
+
+Progress is live on the page (SSE), every pass and fail with its reason. Batches live in `bulk_submit_batches` / `bulk_submit_items` in the same SQLite file and resume after a restart. Caps per 24 h: 50 domains per address without an account, 1,000 per account (session or `bi_` key), none with the admin bearer.
+
+```sh
+curl -X POST https://built.indie.pit.world/api/submit/bulk -H 'content-type: text/plain' --data-binary @domains.txt
+curl https://built.indie.pit.world/api/submit/bulk/<batchId>              # ?stream=1 for SSE
+builtindie launch --bulk < domains.txt                                    # follows each domain to its listing
+builtindie bulk-status <batchId>
+```
+
+MCP: `submit_domains { domains }`, `batch_status { batchId, full? }`. Env: `C0MPUTE_API_KEY` (an `ik_live_` account key), `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` (fallbacks), `BULK_SUBMIT_C0MPUTE_TIMEOUT_MS` (default 15 s with a fallback key), `INDEXNOW_KEY` (served at `/<key>.txt`).
+
 ## Run your own
 
 ```sh

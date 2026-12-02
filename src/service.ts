@@ -23,7 +23,7 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import { keyedSection, listSection, makeOpenProfile, renderOpenProfile } from '@profullstack/openprofile'
 import { autofetch, clip, FetchError, normalizeUrl, readProfile, safeFetch, SOCIAL_KINDS, videoFrom, type FetchOptions, type SiteInfo, type Video } from './fetch.js'
-import { Media, screenshot } from './media.js'
+import { dimensions, Media, screenshot } from './media.js'
 import { ADULT, dayOf, makerIdFor, newId, Store, type Comment, type Product, type Review, type User } from './db.js'
 import { Karma, ownerOf, SHARE_NETWORKS } from './karma.js'
 import { cleanTags } from './tags.js'
@@ -213,6 +213,8 @@ export class BuiltIndie {
     submitter: string,
     user: User | null = null,
     unlimited = false,
+    /** Bulk submit: the homepage screenshot it already took (so Chrome runs once) and where the listing came from. */
+    extra: { screenshot?: Uint8Array | null; source?: string } = {},
   ): Promise<{ product: Product; existing: boolean }> {
     let url: URL
     try {
@@ -235,7 +237,7 @@ export class BuiltIndie {
     })
     const id = newId()
     // A homepage we could not (or may not) read is not photographed either.
-    const pictures = await this.pictures(id, info, !bare)
+    const pictures = await this.pictures(id, info, !bare, extra.screenshot ?? null)
     const product = this.store.create(
       {
         id,
@@ -253,7 +255,7 @@ export class BuiltIndie {
         llms: info.llms,
         profile: info.profile,
         record: this.recordFrom(info),
-        extras: { stack: info.stack, pricing: info.pricing, openicon: info.openicon },
+        extras: { stack: info.stack, pricing: info.pricing, openicon: info.openicon, ...(extra.source ? { source: extra.source } : {}) },
         makerName: clip(input.makerName ?? '', 60),
         makerProfile: null,
         submitterUser: user?.id ?? null,
@@ -264,6 +266,26 @@ export class BuiltIndie {
     )
     if (input.makerProfile?.trim()) await this.setMaker(product, input.makerProfile, input.makerName).catch(() => {})
     return { product: this.store.product(id)!, existing: false }
+  }
+
+  /**
+   * One listing from bulk submit (src/bulk.ts, @profullstack/bulk-submit), which has already validated,
+   * scanned and described the site. It is read like any launch (logo, card image, llms.txt, OpenSite,
+   * OpenProfile), reusing bulk submit's screenshot, then the model's words and category win. Live at once
+   * and unowned, like an anonymous launch: whoever pasted a list does not own the sites on it; owners claim.
+   */
+  async bulkLaunch(r: { url: string; short: string; long: string; category: string | null; tags: string[]; screenshot: Uint8Array | null; submitter: string }): Promise<{ product: Product; existing: boolean }> {
+    const got = await this.submit({ url: r.url }, r.submitter, null, true, { screenshot: r.screenshot, source: 'bulk' })
+    if (got.existing) return got
+    const p = got.product
+    // The tagline is one line of 90 (the edit form's limit); the model's sentence is the same everywhere, the page's own is not.
+    const product = this.store.update(p.id, {
+      tagline: clip(r.short, 90) || p.tagline,
+      description: clip(r.long, 1200) || p.description,
+      tags: cleanTags([...p.tags, ...r.tags]),
+      extras: { ...p.extras, category: r.category, source: 'bulk' },
+    })!
+    return { product, existing: false }
   }
 
   /** A listing from what staff typed alone, for a homepage that will not be read: no pictures, no record. */
@@ -416,12 +438,16 @@ export class BuiltIndie {
   }
 
   /** Logo, card image, up to four screenshots from the page, and our own screenshot of the homepage. */
-  private async pictures(id: string, info: SiteInfo, shoot = true) {
+  private async pictures(id: string, info: SiteInfo, shoot = true, taken: Uint8Array | null = null) {
     const o = this.config.fetch ?? {}
     const [logo, og, shot, ...found] = await Promise.all([
       this.media.save(id, 'logo', info.logo, o),
       this.media.save(id, 'card', info.ogImage, o),
-      this.config.screenshots === false || !shoot ? null : screenshot(info.url).then((png) => (png ? this.media.write(id, 'home.png', png, { width: 1280, height: 800 }) : null)),
+      taken
+        ? this.media.write(id, 'home.png', taken, dimensions(taken, 'png') ?? { width: 1280, height: 800 })
+        : this.config.screenshots === false || !shoot
+          ? null
+          : screenshot(info.url).then((png) => (png ? this.media.write(id, 'home.png', png, { width: 1280, height: 800 }) : null)),
       ...info.images.slice(0, 6).map((src, i) => this.media.save(id, `shot-${i + 1}`, src, { ...o, minSide: 200 })),
     ])
     return {
