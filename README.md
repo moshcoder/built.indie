@@ -116,4 +116,4 @@ Signed-in members earn karma for launching (+10), upvoting (+1, 20 a day), revie
 
 ## Sign in with CoinPay
 
-Set `COINPAY_OAUTH_CLIENT_ID` and `COINPAY_OAUTH_CLIENT_SECRET` (an OAuth client at coinpayportal.com with redirect `<origin>/api/v1/coinpay/callback`) and /login and /me show "Sign in with CoinPay" (OIDC, code + PKCE S256). Accounts link by CoinPay `sub` in `user_identities`, never by email.
+Set `COINPAY_OAUTH_CLIENT_ID` and `COINPAY_OAUTH_CLIENT_SECRET` (an OAuth client at coinpayportal.com with redirect `<origin>/api/v1/coinpay/callback`) and /login and /me show "Sign in with CoinPay" (OIDC via `@profullstack/coinpay-onboard/oauth`: code + PKCE S256 + nonce; the id_token's issuer, audience, expiry and nonce are checked). Accounts link by CoinPay `sub` in `user_identities`, never by email: CoinPay emails are unverified, so a new CoinPay account always gets its own member (`…@coinpay.invalid`), and attaching CoinPay to an existing account only happens while signed in to it (/me).

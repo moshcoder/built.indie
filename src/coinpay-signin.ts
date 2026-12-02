@@ -1,23 +1,26 @@
 /**
  * Sign in with CoinPay: the house identity provider (OIDC at coinpayportal.com,
- * authorization code + PKCE S256), through the shared @profullstack/stack/coinpay
- * helpers. Same flow as pwamart.com, so one CoinPay account is a member of both.
+ * authorization code + PKCE S256 + nonce), through @profullstack/coinpay-onboard/oauth.
+ * The callback checks state (constant time) before anything else, then finishSignIn
+ * exchanges the code, checks the id_token (issuer, audience, expiry, nonce) and reads
+ * userinfo, whose sub must match the id_token's.
  *
- * Linking is by CoinPay `sub` only (user_identities), never by email: CoinPay
- * does not verify emails (email_verified is always false). So:
+ * Binding is by CoinPay `sub` only (user_identities), never by email: CoinPay does
+ * not verify emails (email_verified is always false). So:
  *   - a returning sub signs in as the member it is linked to;
  *   - a signed-in member who connects (from /me) gets the sub attached;
- *   - anyone else gets a new member, with their CoinPay name as the display name
- *     and a placeholder address (…@coinpay.invalid): the CoinPay email is never
- *     used as the account's email, or it would let a CoinPay account sign in as
- *     whoever owns that address here. An address that already has an account
- *     is refused: that person signs in by email and connects CoinPay from /me.
+ *   - anyone else gets a new member of their own, with their CoinPay name as the
+ *     display name and a placeholder address (…@coinpay.invalid). The CoinPay email
+ *     is never looked up, matched or used as the account's email, and an address
+ *     that already has an account is not refused either (refusing would tell anyone
+ *     with a CoinPay account which addresses are members here).
  *
- * The state and PKCE verifier ride in a short HttpOnly cookie scoped to
- * /api/v1/coinpay. Off (buttons hidden, routes redirect) without a client id and secret.
+ * The state, nonce and PKCE verifier ride in a short HttpOnly SameSite=Lax cookie
+ * scoped to /api/v1/coinpay (Secure on https). Off (buttons hidden, routes redirect)
+ * without a client id and secret.
  */
-import { createHash, randomBytes } from 'node:crypto'
-import { exchangeCoinPayCode, fetchCoinPayUserinfo, generateCoinPayPkcePair, getCoinPayAuthorizeUrl, validateCoinPayState } from '@profullstack/stack/coinpay'
+import { createHash } from 'node:crypto'
+import { authorizeUrl, finishSignIn, pkce, randomToken, sameState, SIGN_IN_SCOPES } from '@profullstack/coinpay-onboard/oauth'
 import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
 import { safeNext, SESSION_COOKIE, type Auth } from './auth.js'
@@ -28,7 +31,6 @@ export type CoinPayOAuth = { clientId: string; clientSecret: string; issuer: str
 export const PROVIDER = 'coinpay'
 const COOKIE = 'bi_cp'
 const PATH = '/api/v1/coinpay'
-const SCOPES = 'openid profile email'
 
 export function coinpayOAuthFromEnv(env: Record<string, string | undefined> = process.env): CoinPayOAuth | null {
   const clientId = env.COINPAY_OAUTH_CLIENT_ID?.trim()
@@ -49,36 +51,38 @@ export function mountCoinPaySignin(
 
   app.get(`${PATH}/login`, (c) => {
     if (!o.oauth) return c.redirect('/login?error=coinpay-off')
-    const state = randomBytes(24).toString('base64url')
-    const { codeVerifier, codeChallenge } = generateCoinPayPkcePair()
+    const state = randomToken()
+    const nonce = randomToken()
+    const { verifier, challenge } = pkce()
     const next = safeNext(c.req.query('next')) ?? '/me'
-    cookie(c, Buffer.from(JSON.stringify({ state, codeVerifier, next })).toString('base64url'), 600)
-    return c.redirect(getCoinPayAuthorizeUrl({ issuer: o.oauth.issuer, clientId: o.oauth.clientId, redirectUri, state, codeChallenge, scopes: SCOPES }))
+    cookie(c, Buffer.from(JSON.stringify({ state, nonce, verifier, next })).toString('base64url'), 600)
+    return c.redirect(authorizeUrl({ clientId: o.oauth.clientId, redirectUri, state, nonce, challenge, scopes: SIGN_IN_SCOPES, base: o.oauth.issuer }))
   })
 
   app.get(`${PATH}/callback`, async (c) => {
     const fail = (why: string) => c.redirect(`/login?error=${encodeURIComponent(why)}`)
     if (!o.oauth) return fail('coinpay-off')
-    let saved: { state?: string; codeVerifier?: string; next?: string } | null = null
+    let saved: { state?: string; nonce?: string; verifier?: string; next?: string } | null = null
     try {
       saved = JSON.parse(Buffer.from(getCookie(c, COOKIE) ?? '', 'base64url').toString())
     } catch {}
     cookie(c, '', 0)
-    if (!saved?.state || !saved.codeVerifier) return fail('coinpay-expired')
+    if (!saved?.state || !saved.nonce || !saved.verifier) return fail('coinpay-expired')
+    // State first: a callback that does not match this browser never reaches the token endpoint.
+    if (!sameState(saved.state, c.req.query('state'))) return fail('coinpay-state')
     if (c.req.query('error')) return fail('coinpay-denied')
-    if (!validateCoinPayState(c.req.query('state'), saved.state)) return fail('coinpay-state')
     const code = c.req.query('code')
     if (!code) return fail('coinpay-failed')
 
-    let claims: { sub?: string; email?: string; name?: string }
+    let claims: { sub: string; email: string | null; name: string | null }
     try {
-      const tokens = await exchangeCoinPayCode({ issuer: o.oauth.issuer, code, redirectUri, clientId: o.oauth.clientId, clientSecret: o.oauth.clientSecret, codeVerifier: saved.codeVerifier, fetch: o.oauth.fetch })
-      claims = await fetchCoinPayUserinfo({ issuer: o.oauth.issuer, accessToken: tokens.access_token, fetch: o.oauth.fetch })
+      claims = await finishSignIn({ code, verifier: saved.verifier, nonce: saved.nonce, clientId: o.oauth.clientId, clientSecret: o.oauth.clientSecret, redirectUri, base: o.oauth.issuer, fetch: o.oauth.fetch })
     } catch (e) {
+      // Token exchange, id_token (issuer, audience, expiry, nonce) or userinfo failed.
       console.error(`[coinpay-signin] ${(e as Error).message}`)
       return fail('coinpay-failed')
     }
-    const sub = String(claims.sub ?? '')
+    const sub = String(claims.sub || '')
     if (!sub) return fail('coinpay-failed')
     const email = String(claims.email ?? '').trim().toLowerCase() || null
     const name = String(claims.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 40) || null
@@ -94,7 +98,7 @@ export function mountCoinPaySignin(
     let user = o.store.identityUser(PROVIDER, sub)
     let created = false
     if (!user) {
-      if (email && o.store.userByEmail(email)) return fail('coinpay-email-exists')
+      // Never by email (unverified): a new CoinPay account always gets a member of its own.
       user = o.store.findOrCreateUser(placeholderEmail(sub))
       created = true
       o.store.linkIdentity({ provider: PROVIDER, subject: sub, userId: user.id, email, name })
@@ -114,5 +118,4 @@ export const COINPAY_ERRORS: Record<string, string> = {
   'coinpay-denied': 'CoinPay sign-in was cancelled.',
   'coinpay-state': 'That CoinPay sign-in did not match this browser. Try again.',
   'coinpay-failed': 'CoinPay did not confirm who you are. Try again in a moment.',
-  'coinpay-email-exists': 'That email already has a built.indie account. Sign in with your email, then connect CoinPay on your page.',
 }
