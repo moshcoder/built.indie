@@ -8,7 +8,7 @@
         "@modelcontextprotocol/sdk": "^1.32.2",
         "@profullstack/affiliates": "0.1.0",
         "@profullstack/bulk-submit": "0.1.0",
-        "@profullstack/coinpay-onboard": "0.2.0",
+        "@profullstack/coinpay-onboard": "^0.5.1",
         "@profullstack/cross-promo": "^0.1.0",
         "@profullstack/footer": "latest",
         "@profullstack/hqtui": "^0.11.1",
@@ -41,7 +41,7 @@
 
     "@profullstack/bulk-submit": ["@profullstack/bulk-submit@0.1.0", "", { "dependencies": { "@profullstack/ai-providers": "^0.3.3", "@profullstack/scraper-daemon": "^0.4.0" }, "peerDependencies": { "playwright": ">=1.40" }, "optionalPeers": ["playwright"], "bin": { "bulk-submit": "bin/bulk-submit.js" } }, "sha512-yBFmKHXeu4gp9xTr7qQ+qdRhXMTfN6J91v2djRx42wZkrCnxCHQukJRIWN1eHiKYPkdTD+yfDCla0vkTmOHMWQ=="],
 
-    "@profullstack/coinpay-onboard": ["@profullstack/coinpay-onboard@0.2.0", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.17.0", "zod": "^3.25.0" }, "bin": { "coinpay-onboard": "bin/coinpay-onboard" } }, "sha512-FxIiTefcAswyCyEapEcC+vSai3IZcOPPxaBGnT7L/VPGfZJYjH1kHoN6DCRMBQx0l2IbJ2aDLqrYUhqRUaI2cA=="],
+    "@profullstack/coinpay-onboard": ["@profullstack/coinpay-onboard@0.5.1", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.32.2", "zod": "^4.6.7" }, "bin": { "coinpay-onboard": "bin/coinpay-onboard" } }, "sha512-vuM/1vYvkXP2E/tBcTBZ8JY4K49qtSPPY1N9XRQvIlcy0Sezr+spOf6vYBkRPhasKcFqda44MRLgxPseG9Kvdg=="],
 
     "@profullstack/cross-promo": ["@profullstack/cross-promo@0.1.0", "", { "bin": { "cross-promo": "bin/cross-promo.js" } }, "sha512-LQMxZSvApH1T+8WmMu/Nj1LqojXeTw6wAtpLfhuKFwx9eR36hQG/7vVIDkKpmU5zKw7UwARe20MOfFCak2+ejA=="],
 
