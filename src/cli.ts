@@ -3,6 +3,7 @@
  *
  *   builtindie                         the TUI: today's board, vote, launch
  *   builtindie launch <url>            launch it: free, live at once
+ *   builtindie launch --bulk < domains.txt   many at once: each checked, described and launched on its own
  *   builtindie top [today|week|month|all|new]
  *   builtindie show <slug>
  *   builtindie vote <slug>
@@ -29,7 +30,7 @@
  *   builtindie mcp                     MCP server on stdio
  *   builtindie serve [--port N]        run your own built.indie
  */
-import { BuiltIndieClient, type ApiProduct } from './client.js'
+import { BuiltIndieClient, type ApiProduct, type BulkItem, type BulkStatus } from './client.js'
 import { VERSION } from './version.js'
 
 export const HELP = `builtindie ${VERSION}: launch your indie product with one URL (https://built.indie.pit.world)
@@ -38,6 +39,9 @@ export const HELP = `builtindie ${VERSION}: launch your indie product with one U
   builtindie launch <url>             launch it, free; we fetch logo, screenshots, videos, llms.txt
         [--maker "Name"] [--profile <openprofile.md url>] [--tagline "…"] [--draft]
         [--category adult]            an adult site: listed in Adult (18+), members only (needs a key)
+  builtindie launch --bulk < domains.txt   paste many: each domain is validated, scanned, described and
+        [--file list.txt] [--detach]  launched on its own; follows each one to its listing (50/day, 1,000 with a key)
+  builtindie bulk-status <batchId>    where a bulk batch is, domain by domain
   builtindie top [today|week|month|all|new|featured] [--category adult]
   builtindie show <slug>
   builtindie vote <slug>
@@ -91,7 +95,7 @@ export function parseArgs(argv: string[]): { words: string[]; flags: Record<stri
     if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split(/=(.*)/s) as [string, string | undefined]
       if (v !== undefined) flags[k] = v
-      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--') && !['json', 'draft', 'md', 'facets'].includes(k)) flags[k] = argv[++i]!
+      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--') && !['json', 'draft', 'md', 'facets', 'bulk', 'detach'].includes(k)) flags[k] = argv[++i]!
       else flags[k] = true
     } else words.push(a)
   }
@@ -123,7 +127,23 @@ export function describe(p: ApiProduct): string {
     .join('\n')
 }
 
-export async function main(argv = process.argv.slice(2), out: Out = console, client = new BuiltIndieClient()): Promise<number> {
+/** One finished bulk domain, one line. */
+export const bulkLine = (i: BulkItem) =>
+  i.state === 'done' ? `✓ ${i.origin.replace(/^https:\/\//, '')}  ${i.url}${i.category ? `  (${i.category})` : ''}` : `✗ ${i.origin.replace(/^https:\/\//, '')}  ${i.state}: ${i.reason ?? ''}`
+
+/** Poll a bulk batch until every domain is done, rejected or failed, printing each as it finishes. */
+export async function followBulk(client: BuiltIndieClient, batchId: string, onItem: (i: BulkItem) => void, o: { pollMs?: number; timeoutMs?: number } = {}): Promise<BulkStatus> {
+  const seen = new Set<string>()
+  const end = Date.now() + (o.timeoutMs ?? 6 * 3600_000)
+  for (;;) {
+    const s = await client.bulkStatus(batchId)
+    for (const i of s.items) if (!seen.has(i.id) && ['done', 'rejected', 'failed'].includes(i.state)) (seen.add(i.id), onItem(i))
+    if (s.finished || Date.now() > end) return s
+    await new Promise((r) => setTimeout(r, o.pollMs ?? 3000))
+  }
+}
+
+export async function main(argv = process.argv.slice(2), out: Out = console, client = new BuiltIndieClient(), readInput: () => Promise<string> = () => Bun.stdin.text()): Promise<number> {
   const { words, flags } = parseArgs(argv)
   const json = Boolean(flags.json)
   const [command, ...rest] = words
@@ -157,10 +177,29 @@ export async function main(argv = process.argv.slice(2), out: Out = console, cli
       }
       case 'launch':
       case 'submit': {
+        if (flags.bulk) {
+          const file = str('file') ?? rest[0]
+          const text = file ? await Bun.file(file).text() : await readInput()
+          if (!text.trim()) throw new Error('builtindie launch --bulk < domains.txt  (or --file list.txt)')
+          const q = await client.bulkSubmit(text)
+          out.error(`Queued ${q.accepted} domain${q.accepted === 1 ? '' : 's'}${q.duplicates ? `, ${q.duplicates} duplicate${q.duplicates === 1 ? '' : 's'} dropped` : ''}${q.truncated ? `, ${q.truncated} over today's allowance` : ''}${q.rejected.length ? `, ${q.rejected.length} skipped at intake` : ''}. Batch ${q.batchId}`)
+          for (const r of q.rejected) out.error(`  skipped ${r.input}: ${r.reason}`)
+          if (flags.detach) return show(q, `Follow it: builtindie bulk-status ${q.batchId}\n${q.statusUrl}`), 0
+          const s = await followBulk(client, q.batchId, (i) => !json && out.log(bulkLine(i)))
+          if (json) out.log(JSON.stringify(s, null, 2))
+          else out.error(`Done: ${s.counts.done ?? 0} launched, ${s.counts.rejected ?? 0} rejected, ${s.counts.failed ?? 0} failed of ${s.total}.`)
+          return s.counts.done || !s.total ? 0 : 1
+        }
         if (!rest[0]) throw new Error('builtindie launch <url>')
         const r = await client.launch(rest[0], { makerName: str('maker'), makerProfile: str('profile'), name: str('name'), tagline: str('tagline'), description: str('description'), tags: str('tags')?.split(','), videos: str('video') ? [str('video')!] : undefined, publish: !flags.draft, category: str('category') })
         if (r.existing) return show(r, `Already launched:\n${line(r.product)}`), 0
         show(r, `${describe(r.product)}\n\n${r.product.status === 'live' ? 'Live. Share it and add the badge.' : `Draft: builtindie publish ${r.product.slug}`}\nYours? builtindie claim ${r.product.slug}  (${r.claim_url})`)
+        return 0
+      }
+      case 'bulk-status': {
+        if (!rest[0]) throw new Error('builtindie bulk-status <batchId>')
+        const s = await client.bulkStatus(rest[0])
+        show(s, `${s.finished ? 'Finished' : 'Running'}: ${s.counts.done ?? 0} launched, ${s.counts.rejected ?? 0} rejected, ${s.counts.failed ?? 0} failed, ${(s.counts.queued ?? 0) + (s.counts.running ?? 0)} to go, of ${s.total}.\n${s.items.map((i) => (['done', 'rejected', 'failed'].includes(i.state) ? bulkLine(i) : `… ${i.origin.replace(/^https:\/\//, '')}  ${i.state}${i.stage ? ` (${i.stage})` : ''}`)).join('\n')}`)
         return 0
       }
       case 'top':

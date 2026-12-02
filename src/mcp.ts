@@ -38,6 +38,23 @@ export function createMcpServer(client = new BuiltIndieClient()): McpServer {
     },
     wrap((a: { url: string; maker_name?: string; maker_profile?: string; tagline?: string; publish?: boolean; category?: string }) => client.launch(a.url, { makerName: a.maker_name, makerProfile: a.maker_profile, tagline: a.tagline, publish: a.publish, category: a.category })),
   )
+  server.tool(
+    'submit_domains',
+    'Launch many sites at once (bulk launch, no human step). Each domain is validated (DNS, public address, HTTPS HTML, not parked, not already listed), scanned (ThreatCrush reputation, adult, noindex), read and described by AI with a category from built.indie\'s list, screenshotted and put live. Returns a batchId at once; follow it with batch_status. 50 domains a day without BUILTINDIE_KEY, 1,000 with one.',
+    { domains: z.union([z.string().min(3), z.array(z.string().min(3)).min(1)]).describe('Domains or URLs: an array, or one string with one per line (commas and spaces work too)') },
+    wrap((a: { domains: string | string[] }) => client.bulkSubmit(a.domains)),
+  )
+  server.tool(
+    'batch_status',
+    'Where a bulk launch batch is: counts, and for each domain its state, the validate/scan/enrich/publish stages with the reason for each, and the listing URL once launched.',
+    { batchId: z.string().min(3).max(64).describe('From submit_domains'), full: z.boolean().optional().describe('Every domain with all four stages (default: counts plus a one-line result per domain)') },
+    wrap(async (a: { batchId: string; full?: boolean }) => {
+      const s = await client.bulkStatus(a.batchId)
+      if (a.full) return s
+      const { items, ...head } = s
+      return { ...head, items: items.map((i) => ({ origin: i.origin, state: i.state, stage: i.stage, url: i.url, category: i.category, reason: i.reason })) }
+    }),
+  )
   server.tool('preview_site', 'Read any site the way built.indie does (name, tagline, description, logo, screenshots, videos, socials, llms.txt, OpenProfile) without saving anything.', { url: z.string().min(3) }, wrap((a: { url: string }) => client.preview(a.url)))
   server.tool(
     'list_products',

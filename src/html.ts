@@ -549,11 +549,29 @@ export function submitPage(ctx: Ctx, d: { values?: Record<string, string>; error
     path: '/submit',
     body: `<h1 class="page-h">Launch your product</h1>
 <div class="card">${submitForm(false, d.values, d.error)}</div>
+<p class="muted bulk-link">${icon('rocket')} Many sites? <a href="/launch/bulk">Launch in bulk</a>: paste a list of domains and each one is checked, described and launched on its own.</p>
 <div class="grid3">
   <div class="card"><h2><span class="step-n">1</span>Paste</h2><p class="muted">Your URL. We read the page like a browser, plus <code>/llms.txt</code>, <code>/.well-known/opensite.json</code> and your <code>openprofile.md</code>.</p></div>
   <div class="card"><h2><span class="step-n">2</span>Check</h2><p class="muted">Fix the name or tagline, drop a screenshot, add a video. Then publish.</p></div>
   <div class="card"><h2><span class="step-n">3</span>Share</h2><p class="muted">Today’s board resets at midnight UTC. Share your link, add the badge, collect upvotes.</p></div>
 </div>`,
+  })
+}
+
+/** /launch/bulk: @profullstack/bulk-submit's paste widget (src/bulk.ts) inside our layout. */
+export function bulkPage(ctx: Ctx, widget: string, limits: { anonymous: number; member: number }): string {
+  return layout({
+    ctx,
+    title: 'Launch in bulk · built.indie',
+    description: 'Paste a list of domains. Each one is validated, scanned, described, screenshotted and launched on its own, with the reason for every pass and fail.',
+    path: '/launch/bulk',
+    body: `${widget}
+<div class="grid3 bulk-steps">
+  <div class="card"><h2><span class="step-n">1</span>Validate</h2><p class="muted">DNS, a public address on every hop, HTTPS answering HTML, not parked or for sale, not already on built.indie.</p></div>
+  <div class="card"><h2><span class="step-n">2</span>Scan</h2><p class="muted">ThreatCrush reputation, adult content and <code>noindex</code>. Sites that fail are skipped with the reason.</p></div>
+  <div class="card"><h2><span class="step-n">3</span>Launch</h2><p class="muted">We read it like any launch (logo, <code>llms.txt</code>, OpenSite), take a screenshot, write a plain description, pick a category and put it live.</p></div>
+</div>
+<p class="muted small bulk-note">Up to ${limits.anonymous} domains a day without an account, ${limits.member.toLocaleString('en-US')} a day signed in or with your API key. Listings launched here are unclaimed: the owner of each site <a href="/help">claims it</a> with the badge or a DNS record. From code: <code>POST /api/submit/bulk</code>, <code>builtindie launch --bulk &lt; domains.txt</code> or the MCP tool <code>submit_domains</code> (<a href="/help#bulk">how</a>).</p>`,
   })
 }
 
@@ -866,6 +884,14 @@ curl -X POST ${o}/api/v1/products/&lt;slug&gt;/reviews -H 'authorization: Bearer
 curl -X POST ${o}/api/v1/products/&lt;slug&gt;/share -H 'authorization: Bearer bi_…' -d '{"network":"bluesky"}'   # x|bluesky|linkedin|reddit|hn|mastodon|copy</pre>
 <p class="muted small">Claiming, the easy way: the badge. <code>GET …/claim</code> answers a wide <code>badge</code> and square <code>squareBadge</code> snippet next to the DNS <code>record</code>; put either on your homepage (<code>&lt;img src="${o}/images.svg?id=&lt;id&gt;"&gt;</code> or add <code>&amp;shape=square</code>, the id is yours for that listing) and the <code>POST</code> answers <code>{"claimed": true, "method": "badge"}</code>. It also earns the followed link and the ✓ in the same step.</p>
 <p class="muted small">OpenSite (logicsrc.com/docs/opensite): <code>GET /api/v1/sites?url=…</code>, <code>POST /api/v1/sites</code>, and every product at <code>/p/&lt;slug&gt;/opensite.json</code>. OpenProfile: <code>/p/&lt;slug&gt;/openprofile.md</code>, <code>/makers/&lt;id&gt;/openprofile.md</code>.</p></div>
+<div class="card" id="bulk"><h2>Bulk launch</h2>
+<pre>curl -X POST ${o}/api/submit/bulk -H 'content-type: text/plain' --data-binary @domains.txt
+# → 202 { batchId, accepted, rejected, duplicates, truncated, statusUrl, streamUrl }
+curl ${o}/api/submit/bulk/&lt;batchId&gt;            # every domain: validate, scan, enrich, publish, each with its reason
+curl -N '${o}/api/submit/bulk/&lt;batchId&gt;?stream=1'  # the same as server-sent events
+builtindie launch --bulk &lt; domains.txt           # posts, then follows each domain to its listing
+builtindie bulk-status &lt;batchId&gt;</pre>
+<p class="muted small">The page: <a href="/launch/bulk">/launch/bulk</a>. 50 domains a day per address without an account, 1,000 a day with your key (<code>authorization: Bearer bi_…</code>). MCP: <code>submit_domains</code> and <code>batch_status</code>.</p></div>
 <div class="card" id="cli"><h2>CLI and TUI</h2>
 <pre>curl -fsSL ${o}/install.sh | sh                # installs builtindie
 builtindie                                    # TUI: today's board, vote, launch

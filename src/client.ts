@@ -48,6 +48,12 @@ export type BoardRows = { board: string; period: string; total: number; rows: { 
 export type ApiComment = { id: string; parent: string | null; body: string | null; deleted: boolean; author: string | null; karma: number; maker: boolean; at: string; url: string; mine?: boolean }
 export type ApiReview = { rating: number; body: string; author: string; karma: number; at: string }
 
+/** Bulk launch (POST /api/submit/bulk): what was queued. */
+export type BulkQueued = { batchId: string; accepted: number; rejected: { input: string; reason: string }[]; duplicates: number; truncated: number; statusUrl: string; streamUrl: string }
+export type BulkStage = { status: string; reason: string | null; at: number | null }
+export type BulkItem = { id: string; seq: number; origin: string; input: string; state: 'queued' | 'running' | 'done' | 'rejected' | 'failed'; stage: string | null; stages: Record<'validate' | 'scan' | 'enrich' | 'publish', BulkStage>; reason: string | null; attempts: number; url: string | null; title: string | null; category: string | null; favicon: string | null; screenshot: string | null; updatedAt: string }
+export type BulkStatus = { id: string; createdAt: string; total: number; counts: Record<string, number>; finished: boolean; rejectedAtIntake: { input: string; reason: string }[]; duplicates: number; truncated: number; items: BulkItem[] }
+
 export type Launched = { product: ApiProduct; claim_url?: string; existing?: boolean }
 export type ClaimRecord = { type: string; name: string; value: string }
 
@@ -70,13 +76,23 @@ export class BuiltIndieClient {
       ...(body ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(90_000),
     })
-    const data = (await response.json().catch(() => ({}))) as { error?: string }
-    if (!response.ok) throw new ApiError(data.error ?? `built.indie answered ${response.status}`, response.status)
+    const data = (await response.json().catch(() => ({}))) as { error?: string; detail?: string }
+    if (!response.ok) throw new ApiError(data.detail ?? data.error ?? `built.indie answered ${response.status}`, response.status)
     return data as T
   }
 
   launch(url: string, o: { makerName?: string; makerProfile?: string; name?: string; tagline?: string; description?: string; tags?: string[]; videos?: string[]; publish?: boolean; /** 'adult': the Adult (18+) category (needs a key). */ category?: string } = {}): Promise<Launched> {
     return this.call('POST', '/api/v1/products', { url, maker_name: o.makerName, maker_profile: o.makerProfile, name: o.name, tagline: o.tagline, description: o.description, tags: o.tags, videos: o.videos, publish: o.publish ?? true, ...(o.category ? { category: o.category } : {}) })
+  }
+
+  /** Queue many domains at once: each is validated, scanned, described and launched on its own (50 a day without a key, 1,000 with one). */
+  bulkSubmit(domains: string | string[]): Promise<BulkQueued> {
+    return this.call('POST', '/api/submit/bulk', { domains })
+  }
+
+  /** Where a bulk batch is: every domain with its four stages and the reason for each. */
+  bulkStatus(batchId: string): Promise<BulkStatus> {
+    return this.call('GET', `/api/submit/bulk/${encodeURIComponent(batchId)}`)
   }
 
   preview(url: string): Promise<Record<string, unknown>> {

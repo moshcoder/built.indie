@@ -15,7 +15,8 @@ import { Auth, consoleMailer, resendMailer, safeNext, SESSION_COOKIE, validEmail
 import { Store, type Comment, type Product, type Review, type User, type Window } from './db.js'
 import { privateAddress } from './fetch.js'
 import { ADULT, ADULT_LABEL, CATEGORY_LABELS, isAdult, parseQuery, queryString, search, wantsAdult, type Result } from './browse.js'
-import { badgeSvg, launchBadgeSvg, boardPage, browsePage, cardImage, claimBadgeSnippet, claimMarkdown, claimPage, editPage, esc, helpPage, homePage, inviteLanding, invitePage, leaderboardPage, loginPage, makerPage, mePage, messagePage, productPage, submitPage, tagsPage, type CommentView, type Ctx, type InviterRow, type ReviewView } from './html.js'
+import { BULK_BASE, BULK_LIMITS, BULK_SCRIPT_PATH, bulkScript, bulkWidget, createBulk, mountBulk, sweepStaged, type Bulk } from './bulk.js'
+import { badgeSvg, launchBadgeSvg, boardPage, bulkPage, browsePage, cardImage, claimBadgeSnippet, claimMarkdown, claimPage, editPage, esc, helpPage, homePage, inviteLanding, invitePage, leaderboardPage, loginPage, makerPage, mePage, messagePage, productPage, submitPage, tagsPage, type CommentView, type Ctx, type InviterRow, type ReviewView } from './html.js'
 import { normalizeTag } from './tags.js'
 import { siteLeaderboard } from './leaderboard.js'
 import { HOW_TO_EARN, SHARE_NETWORKS } from './karma.js'
@@ -60,7 +61,19 @@ const SECURITY_HEADERS: Record<string, string> = {
   'cross-origin-opener-policy': 'same-origin',
 }
 
-export type Deps = { service: BuiltIndie; auth: Auth; adminKey?: string; secureCookies?: boolean; mailer?: Mailer; /** Sign in with CoinPay; off when null. */ coinpayOAuth?: CoinPayOAuth | null }
+export type Deps = {
+  service: BuiltIndie
+  auth: Auth
+  adminKey?: string
+  secureCookies?: boolean
+  mailer?: Mailer
+  /** Sign in with CoinPay; off when null. */
+  coinpayOAuth?: CoinPayOAuth | null
+  /** Bulk launch (src/bulk.ts); made here when not given. */
+  bulk?: Bulk
+  /** IndexNow key: served at /<key>.txt so bulk launches can ping Bing and Yandex. */
+  indexNowKey?: string
+}
 
 /** The invite code from /i/<code>, kept until the visitor signs up (it also rides in the magic link). */
 const REF_COOKIE = 'bi_ref'
@@ -336,6 +349,25 @@ export function createApp(deps: Deps) {
   })
   app.get('/tags', (c) => page(c, tagsPage(ctxOf(c), store.tagCounts())))
   app.get('/help', (c) => page(c, helpPage(ctxOf(c))))
+
+  // Bulk launch: the page, its script (our CSP takes no inline script) and the API (src/bulk.ts).
+  const bulk = deps.bulk ?? createBulk({ service })
+  app.get('/launch', (c) => c.redirect('/submit'))
+  app.get('/launch/bulk', (c) => page(c, bulkPage(ctxOf(c), bulkWidget(), { anonymous: BULK_LIMITS.anonymousPerIpPerDay, member: BULK_LIMITS.memberPerDay })))
+  app.get(BULK_SCRIPT_PATH, (c) => c.body(bulkScript(), 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=300' }))
+  // A form on another site must not spend a signed-in visitor's daily allowance.
+  app.use(BULK_BASE, async (c, next) => {
+    if (c.req.method === 'POST' && crossSite(c)) return c.json({ error: 'forbidden', detail: 'submit from built.indie, or call the API without a browser' }, 403)
+    await next()
+  })
+  mountBulk(app, bulk, {
+    isAdmin,
+    identify: (c) => {
+      const user = sessionUser(c) ?? store.byApiKey(bearer(c))
+      return { account: user ? `user:${user.id}` : null, ip: ip(c) }
+    },
+  })
+  if (deps.indexNowKey && /^[A-Za-z0-9-]{8,128}$/.test(deps.indexNowKey)) app.get(`/${deps.indexNowKey}.txt`, (c) => c.text(deps.indexNowKey!))
 
   // Launching.
   app.get('/submit', (c) => page(c, submitPage(ctxOf(c), { values: { url: c.req.query('url') ?? '' } })))
@@ -1382,7 +1414,8 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
   const media = new Media(env.BUILTINDIE_MEDIA ?? `${dataDir}/media`)
   const service = new BuiltIndie(store, media, { ...configFromEnv(env), claimSecret: env.BUILTINDIE_KEY })
   const mailer = env.RESEND_API_KEY ? resendMailer(env.RESEND_API_KEY, env.MAIL_FROM ?? 'built.indie <built@pit.world>') : consoleMailer
-  const app = createApp({ service, auth: new Auth(store, mailer), adminKey: env.BUILTINDIE_ADMIN_KEY, mailer, coinpayOAuth: coinpayOAuthFromEnv(env) })
+  const bulk = createBulk({ service })
+  const app = createApp({ service, auth: new Auth(store, mailer), adminKey: env.BUILTINDIE_ADMIN_KEY, mailer, coinpayOAuth: coinpayOAuthFromEnv(env), bulk, indexNowKey: env.INDEXNOW_KEY })
   const relays = (env.BUILTINDIE_RELAY_IPS ?? '23.95.228.174,127.0.0.1,::1').split(/[\s,]+/).filter(Boolean)
   startRingRefresh()
   startPitFooterRefresh('built.indie')
@@ -1396,6 +1429,12 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
   }
   setTimeout(() => void reverify(), 60_000).unref?.()
   setInterval(() => void reverify(), 6 * 3600_000).unref?.()
+  // Bulk launch: domains queued before a restart carry on where they stopped; staged screenshots of
+  // domains that never launched go after a day.
+  bulk.bulk.start()
+  const sweepShots = () => void sweepStaged(media.dir).catch(() => 0)
+  sweepShots()
+  setInterval(sweepShots, 3600_000).unref?.()
   // Customer webhooks: deliveries waiting from before the restart go out now, then every 5 s.
   service.hooks.start()
   return Bun.serve({
