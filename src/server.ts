@@ -361,6 +361,7 @@ export function createApp(deps: Deps) {
     await next()
   })
   mountBulk(app, bulk, {
+    origin,
     isAdmin,
     identify: (c) => {
       const user = sessionUser(c) ?? store.byApiKey(bearer(c))

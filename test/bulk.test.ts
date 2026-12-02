@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Auth } from '../src/auth.ts'
 import { categorize, categoryKey, categoryLabels, CATEGORIES } from '../src/browse.ts'
-import { BULK_LIMITS, bulkAdapter, bulkWidget, createBulk, stagingId, sweepStaged, type Bulk } from '../src/bulk.ts'
+import { BULK_LIMITS, bulkAdapter, bulkWidget, chromeScreenshots, createBulk, stagingId, sweepStaged, type Bulk } from '../src/bulk.ts'
 import { BuiltIndieClient } from '../src/client.ts'
 import { bulkLine, main } from '../src/cli.ts'
 import { Store } from '../src/db.ts'
 import { Media } from '../src/media.ts'
 import { createApp } from '../src/server.ts'
-import { BuiltIndie } from '../src/service.ts'
+import { BuiltIndie, tagline } from '../src/service.ts'
 
 const PNG = (w: number, h: number) => {
   const b = new Uint8Array(33)
@@ -128,6 +128,8 @@ describe('bulk launch', () => {
     expect(q.accepted).toBe(3)
     expect(q.duplicates).toBe(1)
     expect(q.rejected.map((x: any) => x.input)).toEqual(['nope.invalid'])
+    // Handed back as the public sees us, not as nginx called us.
+    expect(q.statusUrl).toBe(`https://built.indie.pit.world/api/submit/bulk/${q.batchId}`)
     await t.bulk.bulk.drain({ timeoutMs: 20_000 })
 
     const s = (await (await t.call(`/api/submit/bulk/${q.batchId}`)).json()) as any
@@ -246,4 +248,23 @@ describe('bulk launch', () => {
     expect(errs.at(-1)).toMatch(/Done: 1 launched, 1 rejected, 0 failed of 2/)
     expect(bulkLine({ origin: 'https://x.dev', state: 'failed', reason: 'timeout' } as never)).toBe('✗ x.dev  failed: timeout')
   }, 30_000)
+
+  test('screenshots: Chrome first, then bulk submit\'s own chain for sites that turn Chrome away', async () => {
+    const shot = { bytes: PNG(1280, 900), mime: 'image/png', width: 1280, height: 900, via: 'tronbrowser' }
+    const viaFallback = await chromeScreenshots({ chrome: async () => null, fallback: { capture: async () => ({ desktop: shot, errors: [] }) } }).capture('https://x.dev/')
+    expect(viaFallback.desktop?.via).toBe('tronbrowser')
+    const viaChrome = await chromeScreenshots({ chrome: async () => PNG(1280, 800), fallback: { capture: async () => ({ desktop: shot, errors: [] }) } }).capture('https://x.dev/')
+    expect(viaChrome.desktop?.via).toBe('chrome')
+    const none = await chromeScreenshots({ chrome: async () => null, fallback: { capture: async () => ({ errors: ['relay busy'] }) } }).capture('https://x.dev/')
+    expect(none.desktop).toBeUndefined()
+    expect(none.errors).toEqual(['headless Chrome took no screenshot', 'relay busy'])
+  })
+
+  test('tagline: the model\'s sentence, whole or cut at a clause, never mid-word when avoidable', () => {
+    expect(tagline('Short and sweet.')).toBe('Short and sweet.')
+    expect(tagline('Bear Blog is a free, minimal blogging platform that serves plain pages with no trackers, ads or scripts.')).toBe('Bear Blog is a free, minimal blogging platform that serves plain pages with no trackers')
+    const long = tagline('A'.repeat(30) + ' ' + 'word '.repeat(30))
+    expect(long.length).toBeLessThanOrEqual(90)
+    expect(long.endsWith('…')).toBe(true)
+  })
 })
