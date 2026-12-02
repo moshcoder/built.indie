@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto'
 import { readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context, Hono } from 'hono'
-import { createBulkSubmit, sqliteStore, type BulkSubmit, type BulkSubmitOptions, type ListingRecord, type Screenshotter, type SiteAdapter, type Who } from '@profullstack/bulk-submit'
+import { createBulkSubmit, createScreenshotter, sqliteStore, type BulkSubmit, type BulkSubmitOptions, type ListingRecord, type Screenshotter, type SiteAdapter, type Who } from '@profullstack/bulk-submit'
 import { createHandler, mountHono } from '@profullstack/bulk-submit/hono'
 import { renderWidget, SCRIPT } from '@profullstack/bulk-submit/ui'
 import { categoryKey, categoryLabels } from './browse.js'
@@ -78,14 +78,25 @@ export function bulkAdapter(service: BuiltIndie): SiteAdapter {
   }
 }
 
-/** Our headless Chrome as bulk submit's screenshotter: one at a time, as nobody when we run as root. */
-export const chromeScreenshots: Screenshotter = {
-  providers: [],
-  async capture(url: string) {
-    const png = await chromeShot(url).catch(() => null)
-    return png ? { desktop: { bytes: png, mime: 'image/png', width: 1280, height: 800, via: 'chrome' }, errors: [] } : { errors: ['headless Chrome took no screenshot'] }
-  },
-  async close() {},
+/**
+ * Bulk submit's screenshotter: our headless Chrome first (one at a time, as nobody when we run as
+ * root), then bulk submit's own chain (c0mpute crawl.screenshot, the TronBrowser relay) for sites
+ * that turn headless Chrome away (home.omg.lol answers it with an HTTP/2 protocol error).
+ */
+export function chromeScreenshots(o: { chrome?: (url: string) => Promise<Uint8Array | null>; fallback?: { capture: Screenshotter['capture'] } | null } = {}): Screenshotter {
+  const chrome = o.chrome ?? ((url: string) => chromeShot(url))
+  const fallback = o.fallback === undefined ? createScreenshotter({ sizes: ['desktop'] }) : o.fallback
+  return {
+    providers: [],
+    async capture(url: string) {
+      const png = await chrome(url).catch(() => null)
+      if (png) return { desktop: { bytes: png, mime: 'image/png', width: 1280, height: 800, via: 'chrome' }, errors: [] }
+      const errors = ['headless Chrome took no screenshot']
+      const r = fallback ? await fallback.capture(url).catch((e: Error) => ({ desktop: undefined, errors: [e.message] })) : { desktop: undefined, errors: [] as string[] }
+      return r.desktop ? { desktop: r.desktop, errors: [] } : { errors: [...errors, ...r.errors] }
+    },
+    async close() {},
+  }
 }
 
 export type Bulk = { bulk: BulkSubmit; admin: BulkSubmit }
@@ -101,7 +112,7 @@ export function createBulk(deps: BulkDeps): Bulk {
   const base: BulkSubmitOptions = {
     adapter: bulkAdapter(deps.service),
     store,
-    screenshot: deps.screenshot ?? chromeScreenshots,
+    screenshot: deps.screenshot ?? chromeScreenshots(),
     indexNow,
     concurrency: 3,
     onEvent: (e) => {
@@ -151,25 +162,35 @@ export const bulkScript = () => SCRIPT
 export function mountBulk(
   app: Hono<any>,
   b: Bulk,
-  o: { identify: (c: Context) => { account: string | null; ip: string }; isAdmin: (c: Context) => boolean; worker?: boolean },
+  o: { identify: (c: Context) => { account: string | null; ip: string }; isAdmin: (c: Context) => boolean; worker?: boolean; /** The public origin, for the statusUrl and streamUrl handed back (we sit behind nginx and the relay). */ origin?: string },
 ): void {
   const who = new WeakMap<Request, Who>()
+  /** The request as the public saw it: bulk submit builds statusUrl from the request's own origin. */
+  const outside = (req: Request) => {
+    if (!o.origin) return req
+    const u = new URL(req.url)
+    return new Request(`${o.origin}${u.pathname}${u.search}`, req)
+  }
   const identify = (req: Request) => who.get(req) ?? null
   const worker = o.worker ?? true
+  const handle = createHandler(b.bulk, { basePath: BULK_BASE, identify, page: false, worker, maxBodyBytes: 1_000_000 })
   const adminHandle = createHandler(b.admin, { basePath: BULK_BASE, identify, page: false, worker: false, maxBodyBytes: 1_000_000 })
   app.use(BULK_BASE, async (c, next) => {
     // The page is /launch/bulk; the bare API address sends people there.
     if (c.req.method === 'GET') return c.redirect('/launch/bulk')
     if (c.req.method === 'POST') {
+      const req = outside(c.req.raw)
       if (o.isAdmin(c)) {
-        who.set(c.req.raw, { account: 'admin', ip: o.identify(c).ip })
+        who.set(req, { account: 'admin', ip: o.identify(c).ip })
         // Queued through the uncapped engine; the capped one's worker does the work.
         if (worker) b.bulk.start()
-        return (await adminHandle(c.req.raw)) ?? c.notFound()
+        return (await adminHandle(req)) ?? c.notFound()
       }
-      who.set(c.req.raw, o.identify(c))
+      who.set(req, o.identify(c))
+      return (await handle(req)) ?? c.notFound()
     }
     await next()
   })
+  // Status and the SSE stream (GET {base}/:batchId); POST {base} is answered above, with the public origin.
   mountHono(app, b.bulk, { basePath: BULK_BASE, identify, page: false, worker, maxBodyBytes: 1_000_000 })
 }

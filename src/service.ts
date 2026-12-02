@@ -109,6 +109,18 @@ export type Edit = Partial<{ name: string; tagline: string; description: string;
 
 const list = (v: string[] | string | undefined) => (Array.isArray(v) ? v : String(v ?? '').split(/[\n,]+/)).map((s) => s.trim()).filter(Boolean)
 
+/**
+ * A one-line tagline (90, the edit form's limit) from the model's sentence: whole when it fits,
+ * else cut at the last clause break (a comma or semicolon) that keeps it meaningful, else clipped.
+ */
+export function tagline(sentence: string, max = 90): string {
+  const t = sentence.replace(/\s+/g, ' ').trim()
+  if (t.length <= max) return t
+  const head = t.slice(0, max)
+  const cut = Math.max(head.lastIndexOf(', '), head.lastIndexOf('; '), head.lastIndexOf(': '))
+  return cut >= 40 ? head.slice(0, cut) : clip(t, max)
+}
+
 export class BuiltIndie {
   readonly karma: Karma
   /** Redeemable credit codes: Featured days, in the app's own database (credit_* tables). */
@@ -214,7 +226,7 @@ export class BuiltIndie {
     user: User | null = null,
     unlimited = false,
     /** Bulk submit: the homepage screenshot it already took (so Chrome runs once) and where the listing came from. */
-    extra: { screenshot?: Uint8Array | null; source?: string } = {},
+    extra: { screenshot?: Uint8Array | null; source?: string; /** false: no screenshot of our own (bulk submit already tried Chrome and its fallbacks). */ shoot?: boolean } = {},
   ): Promise<{ product: Product; existing: boolean }> {
     let url: URL
     try {
@@ -237,7 +249,7 @@ export class BuiltIndie {
     })
     const id = newId()
     // A homepage we could not (or may not) read is not photographed either.
-    const pictures = await this.pictures(id, info, !bare, extra.screenshot ?? null)
+    const pictures = await this.pictures(id, info, !bare && extra.shoot !== false, extra.screenshot ?? null)
     const product = this.store.create(
       {
         id,
@@ -275,12 +287,12 @@ export class BuiltIndie {
    * and unowned, like an anonymous launch: whoever pasted a list does not own the sites on it; owners claim.
    */
   async bulkLaunch(r: { url: string; short: string; long: string; category: string | null; tags: string[]; screenshot: Uint8Array | null; submitter: string }): Promise<{ product: Product; existing: boolean }> {
-    const got = await this.submit({ url: r.url }, r.submitter, null, true, { screenshot: r.screenshot, source: 'bulk' })
+    const got = await this.submit({ url: r.url }, r.submitter, null, true, { screenshot: r.screenshot, source: 'bulk', shoot: false })
     if (got.existing) return got
     const p = got.product
     // The tagline is one line of 90 (the edit form's limit); the model's sentence is the same everywhere, the page's own is not.
     const product = this.store.update(p.id, {
-      tagline: clip(r.short, 90) || p.tagline,
+      tagline: tagline(r.short) || p.tagline,
       description: clip(r.long, 1200) || p.description,
       tags: cleanTags([...p.tags, ...r.tags]),
       extras: { ...p.extras, category: r.category, source: 'bulk' },
