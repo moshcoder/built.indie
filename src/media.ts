@@ -123,6 +123,14 @@ export function findChrome(): string | null {
   return CHROMES.find((c) => existsSync(c)) ?? null
 }
 
+/**
+ * A 1280x800 PNG under this many bytes is a blank or one-line page: a site that answers headless
+ * Chrome with "Not found" (bearblog.dev: 5.7 KB) or a render that never painted. The plainest real
+ * homepages come out far above it (example.com 77 KB), so we would rather keep no screenshot.
+ */
+export const MIN_SHOT_BYTES = 12_000
+export const usableShot = (png: Uint8Array | null | undefined): png is Uint8Array => Boolean(png && sniff(png) === 'png' && png.length >= MIN_SHOT_BYTES)
+
 let queue: Promise<unknown> = Promise.resolve()
 
 /** A 1280×800 PNG of the page, or null. One at a time: Chrome is the heaviest thing we run. */
@@ -149,7 +157,7 @@ export function screenshot(url: string, chrome = findChrome(), timeoutMs = 35_00
         child.on('error', () => (clearTimeout(timer), resolve()))
       })
       const png = new Uint8Array(await readFile(join(dir, 'shot.png')).catch(() => Buffer.alloc(0)))
-      return sniff(png) === 'png' ? png : null
+      return usableShot(png) ? png : null
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => {})
     }

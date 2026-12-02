@@ -8,7 +8,7 @@ import { BULK_LIMITS, bulkAdapter, bulkWidget, chromeScreenshots, createBulk, st
 import { BuiltIndieClient } from '../src/client.ts'
 import { bulkLine, main } from '../src/cli.ts'
 import { Store } from '../src/db.ts'
-import { Media } from '../src/media.ts'
+import { Media, MIN_SHOT_BYTES, usableShot } from '../src/media.ts'
 import { createApp } from '../src/server.ts'
 import { BuiltIndie, tagline } from '../src/service.ts'
 
@@ -251,10 +251,19 @@ describe('bulk launch', () => {
 
   test('screenshots: Chrome first, then bulk submit\'s own chain for sites that turn Chrome away', async () => {
     const shot = { bytes: PNG(1280, 900), mime: 'image/png', width: 1280, height: 900, via: 'tronbrowser' }
-    const viaFallback = await chromeScreenshots({ chrome: async () => null, fallback: { capture: async () => ({ desktop: shot, errors: [] }) } }).capture('https://x.dev/')
-    expect(viaFallback.desktop?.via).toBe('tronbrowser')
     const viaChrome = await chromeScreenshots({ chrome: async () => PNG(1280, 800), fallback: { capture: async () => ({ desktop: shot, errors: [] }) } }).capture('https://x.dev/')
     expect(viaChrome.desktop?.via).toBe('chrome')
+    const big = new Uint8Array(MIN_SHOT_BYTES)
+    big.set(PNG(1280, 900))
+    const bigShot = { ...shot, bytes: big }
+    expect((await chromeScreenshots({ chrome: async () => null, fallback: { capture: async () => ({ desktop: bigShot, errors: [] }) } }).capture('https://x.dev/')).desktop?.via).toBe('tronbrowser')
+    // A blank "Not found" picture from the fallback is no screenshot.
+    const blank = await chromeScreenshots({ chrome: async () => null, fallback: { capture: async () => ({ desktop: shot, errors: [] }) } }).capture('https://x.dev/')
+    expect(blank.desktop).toBeUndefined()
+    expect(blank.errors[1]).toMatch(/blank page/)
+    expect(usableShot(PNG(1280, 800))).toBe(false)
+    expect(usableShot(big)).toBe(true)
+    expect(usableShot(null)).toBe(false)
     const none = await chromeScreenshots({ chrome: async () => null, fallback: { capture: async () => ({ errors: ['relay busy'] }) } }).capture('https://x.dev/')
     expect(none.desktop).toBeUndefined()
     expect(none.errors).toEqual(['headless Chrome took no screenshot', 'relay busy'])
