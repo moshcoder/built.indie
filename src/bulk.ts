@@ -24,7 +24,7 @@ import { createBulkSubmit, createScreenshotter, sqliteStore, type BulkSubmit, ty
 import { createHandler, mountHono } from '@profullstack/bulk-submit/hono'
 import { renderWidget, SCRIPT } from '@profullstack/bulk-submit/ui'
 import { categoryKey, categoryLabels } from './browse.js'
-import { screenshot as chromeShot } from './media.js'
+import { screenshot as chromeShot, usableShot } from './media.js'
 import type { BuiltIndie } from './service.js'
 
 export const BULK_BASE = '/api/submit/bulk'
@@ -93,6 +93,9 @@ export function chromeScreenshots(o: { chrome?: (url: string) => Promise<Uint8Ar
       if (png) return { desktop: { bytes: png, mime: 'image/png', width: 1280, height: 800, via: 'chrome' }, errors: [] }
       const errors = ['headless Chrome took no screenshot']
       const r = fallback ? await fallback.capture(url).catch((e: Error) => ({ desktop: undefined, errors: [e.message] })) : { desktop: undefined, errors: [] as string[] }
+      // The fallbacks are headless browsers too: a site that answers them "Not found" gives a blank picture.
+      const bytes = r.desktop?.bytes.length ?? 0
+      if (r.desktop && !usableShot(r.desktop.bytes)) return { errors: [...errors, `${r.desktop.via}: blank page (${bytes} bytes)`] }
       return r.desktop ? { desktop: r.desktop, errors: [] } : { errors: [...errors, ...r.errors] }
     },
     async close() {},
