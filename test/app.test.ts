@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -235,9 +236,15 @@ describe('the site', () => {
     // Footer badges come from ~16 hosts: images (only) may load from any https host; nothing else widens.
     expect(homeResponse.headers.get('content-security-policy')).toContain("img-src 'self' data: https:;")
     expect(homeResponse.headers.get('content-security-policy')).toContain("default-src 'none'")
-    expect(homeResponse.headers.get('content-security-policy')).toContain("script-src 'self' https://crawlproof.com https://cdn.jsdelivr.net;")
+    const homeCsp = homeResponse.headers.get('content-security-policy') ?? ''
+    expect(homeCsp).toMatch(/script-src 'self'( 'sha256-[A-Za-z0-9+\/=]+')* https:\/\/crawlproof\.com https:\/\/cdn\.jsdelivr\.net;/)
+    expect(homeCsp).not.toContain("'unsafe-inline'; img-src")
     expect(homeResponse.headers.get('content-security-policy')).toContain("form-action 'self' https://coinpayportal.com https://pit.world")
     const home = await homeResponse.text()
+    // Every inline script on the page (the footer's newsletter form) is allowed by its exact hash.
+    const inline = [...home.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1] ?? '')
+    expect(inline.length).toBeGreaterThan(0)
+    for (const body of inline) expect(homeCsp).toContain(`'sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}'`)
     expect(home).toContain('/p/acme')
     expect(home).toContain('crawlproof.com/stats.js')
     // No ad on the home page.
