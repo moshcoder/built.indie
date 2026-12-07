@@ -126,7 +126,8 @@ describe('bulk launch', () => {
 
   test('paste, validate, scan, describe, screenshot and launch, no human step', async () => {
     const t = setup()
-    const r = await t.post('ledgerly.dev\nhttps://bandly.io\nparkedsite.com\nnope.invalid\nledgerly.dev')
+    // As nginx hands it over from the relay: forwarded headers name the Moshpit host, not the public origin.
+    const r = await t.post('ledgerly.dev\nhttps://bandly.io\nparkedsite.com\nnope.invalid\nledgerly.dev', { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'built.indie' })
     expect(r.status).toBe(202)
     const q = (await r.json()) as any
     expect(q.accepted).toBe(3)

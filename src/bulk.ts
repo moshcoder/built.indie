@@ -264,8 +264,8 @@ export function mountBulk(
   }
   const identify = (req: Request) => who.get(req) ?? null
   const worker = o.worker ?? true
-  const handle = createHandler(b.bulk, { basePath: BULK_BASE, identify, page: false, worker, maxBodyBytes: 1_000_000 })
-  const adminHandle = createHandler(b.admin, { basePath: BULK_BASE, identify, page: false, worker: false, maxBodyBytes: 1_000_000 })
+  const handle = createHandler(b.bulk, { basePath: BULK_BASE, identify, page: false, worker, maxBodyBytes: 1_000_000, publicOrigin: o.origin })
+  const adminHandle = createHandler(b.admin, { basePath: BULK_BASE, identify, page: false, worker: false, maxBodyBytes: 1_000_000, publicOrigin: o.origin })
   app.use(BULK_BASE, async (c, next) => {
     // The page is /launch/bulk; the bare API address sends people there.
     if (c.req.method === 'GET') return c.redirect('/launch/bulk')
@@ -291,5 +291,5 @@ export function mountBulk(
     return (await handle(req)) ?? c.notFound()
   })
   // Status and the SSE stream (GET {base}/:batchId); POST {base} is answered above, with the public origin.
-  mountHono(app, b.bulk, { basePath: BULK_BASE, identify, page: false, worker, maxBodyBytes: 1_000_000 })
+  mountHono(app, b.bulk, { basePath: BULK_BASE, identify, page: false, worker, maxBodyBytes: 1_000_000, publicOrigin: o.origin })
 }
