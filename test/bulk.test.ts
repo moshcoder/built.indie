@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Auth } from '../src/auth.ts'
 import { categorize, categoryKey, categoryLabels, CATEGORIES } from '../src/browse.ts'
-import { BULK_LIMITS, bulkAdapter, bulkWidget, chromeScreenshots, createBulk, stagingId, sweepStaged, type Bulk } from '../src/bulk.ts'
+import { BULK_LIMITS, bulkAdapter, bulkWidget, chromeScreenshots, createBulk, guidedScript, guidedWidget, siteBadgeSnippet, stagingId, sweepStaged, type Bulk } from '../src/bulk.ts'
+import { share } from '../src/html.ts'
+import { createMcpServer } from '../src/mcp.ts'
 import { BuiltIndieClient } from '../src/client.ts'
 import { bulkLine, main } from '../src/cli.ts'
 import { Store } from '../src/db.ts'
@@ -26,6 +28,8 @@ const page = (title: string, desc: string, body: string) =>
 const PAGES: Record<string, string> = {
   'https://ledgerly.dev/': page('Ledgerly: invoices for freelancers', 'Send invoices and get paid.', 'Ledgerly sends invoices, chases late payers and reconciles payments for freelancers and small studios. '.repeat(8)),
   'https://bandly.io/': page('Bandly', 'Find bands near you.', 'Bandly lists concerts and local bands, with playlists for every gig in your city. '.repeat(8)),
+  // Carries our badge, as the Badge step hands it out.
+  'https://gigmap.fm/': page('Gigmap', 'Every gig on a map.', `Gigmap puts concerts and local bands on a map, with a playlist for every gig in your city. ${'Find a show tonight and listen before you go. '.repeat(8)}<a href="https://built.indie.pit.world/for?site=https%3A%2F%2Fgigmap.fm%2F"><img src="https://built.indie.pit.world/for.svg?site=https%3A%2F%2Fgigmap.fm%2F" alt="Launched on built.indie"></a>`),
   'https://parkedsite.com/': page('parkedsite.com is for sale', 'This domain is for sale', 'This domain may be for sale. Buy this domain today. Domain parking by a registrar.'),
 }
 
@@ -275,5 +279,198 @@ describe('bulk launch', () => {
     const long = tagline('A'.repeat(30) + ' ' + 'word '.repeat(30))
     expect(long.length).toBeLessThanOrEqual(90)
     expect(long.endsWith('…')).toBe(true)
+  })
+})
+
+describe('guided launch: Website, Screenshot, Review, Badge, Live', () => {
+  const json = (body: unknown, headers: Record<string, string> = {}) => ({ method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', ...headers }, body: JSON.stringify(body) })
+  /** Submit one URL for review and wait until it is held for its submitter. */
+  async function held(t: ReturnType<typeof setup>, url: string, headers: Record<string, string> = {}) {
+    const r = await t.call('/api/submit/bulk', json({ url, review: true }, headers))
+    expect(r.status).toBe(202)
+    const { batchId } = (await r.json()) as any
+    for (let i = 0; i < 400; i++) {
+      await t.bulk.bulk.tick()
+      const s = (await (await t.call(`/api/submit/bulk/${batchId}`)).json()) as any
+      if (s.items[0].awaiting === 'review') return { batchId, status: s }
+      if (['rejected', 'failed', 'done'].includes(s.items[0].state)) throw new Error(`not held: ${s.items[0].state} ${s.items[0].reason}`)
+      await new Promise((ok) => setTimeout(ok, 10))
+    }
+    throw new Error('never reached review')
+  }
+  const finish = async (t: ReturnType<typeof setup>, batchId: string) => {
+    for (let i = 0; i < 400; i++) {
+      await t.bulk.bulk.tick()
+      const s = (await (await t.call(`/api/submit/bulk/${batchId}`)).json()) as any
+      if (s.finished) return s.items[0]
+      await new Promise((ok) => setTimeout(ok, 10))
+    }
+    throw new Error('never finished')
+  }
+
+  test('/submit: the five steps in our layout, scripts from our origin, the one-URL form kept under More options', async () => {
+    const t = setup()
+    const html = await (await t.call('/submit')).text()
+    expect(html).toContain('class="guided-submit"')
+    expect(html).toContain('data-action="/api/submit/bulk"')
+    expect(html).toContain('data-site="built.indie"')
+    expect([...html.matchAll(/<li data-step="(\w+)"/g)].map((m) => m[1])).toEqual(['website', 'screenshot', 'review', 'badge', 'live'])
+    expect(html).toContain('<script src="/guided-submit.js" defer></script>')
+    // Our CSP takes no inline script: none from the widget, and nothing left for it to inject.
+    const section = /<section class="guided-submit"[\s\S]*?<\/section>/.exec(html)![0]
+    expect(section).not.toMatch(/<script>/)
+    expect(html).toContain('<template class="gs-share-js"></template>')
+    expect(guidedWidget()).not.toContain('<script>')
+    // The form it grew from still posts to /submit.
+    expect(html).toContain('class="card launch-more"')
+    expect(html).toMatch(/<form class="submit-form" method="post" action="\/submit"/)
+    expect(html).toContain('href="/launch/bulk"')
+    expect(html).not.toContain('—')
+
+    const js = await t.call('/guided-submit.js')
+    expect(js.headers.get('content-type')).toContain('javascript')
+    const src = await js.text()
+    expect(src).toContain('review:true')
+    expect(src).toContain('social.w3bs.org/intent/compose')
+    expect(src).toContain('bi-launch-url')
+    expect(() => new Function(src)).not.toThrow()
+    expect(() => new Function(guidedScript())).not.toThrow()
+    expect((await t.call('/share.js')).headers.get('content-type')).toContain('javascript')
+
+    // A link may fill the first step; it is escaped and never starts it.
+    const filled = await (await t.call('/submit?url=' + encodeURIComponent('acme.dev"><b>'))).text()
+    expect(filled).toContain('name="url" required value="acme.dev&quot;&gt;&lt;b&gt;"')
+    // The package's own page is ours.
+    const own = await t.call('/api/submit/bulk/guided')
+    expect(own.status).toBe(302)
+    expect(own.headers.get('location')).toBe('/submit')
+  })
+
+  test('review: held before publish, edits win, then live with the share row', async () => {
+    const t = setup()
+    const { batchId, status } = await held(t, 'ledgerly.dev')
+    expect(status.items[0].review.shortDescription).toMatch(/Ledgerly sends invoices/)
+    expect(status.guided.categories).toContain('Finance & payments')
+    expect(status.guided.badge.required).toBe(false)
+    // The badge handed out before the listing has an address: the by-site one.
+    expect(status.guided.badge.html).toBe('<a href="https://built.indie.pit.world/for?site=https%3A%2F%2Fledgerly.dev%2F"><img src="https://built.indie.pit.world/for.svg?site=https%3A%2F%2Fledgerly.dev%2F" alt="Launched on built.indie" width="200" height="44"></a>')
+    expect(siteBadgeSnippet('https://built.indie.pit.world')).toContain('href="https://built.indie.pit.world/for"')
+    // Nothing is listed while it waits.
+    expect(t.store.byUrl('https://ledgerly.dev/')).toBeNull()
+
+    // Another site cannot publish it or run its badge check.
+    expect((await t.call(`/api/submit/bulk/${batchId}/review`, json({}, { 'sec-fetch-site': 'cross-site' }))).status).toBe(403)
+    expect((await t.call(`/api/submit/bulk/${batchId}/badge`, json({}, { 'sec-fetch-site': 'cross-site' }))).status).toBe(403)
+
+    // No badge on ledgerly.dev: said so, and the listing still publishes (the badge is optional).
+    const badge = (await (await t.call(`/api/submit/bulk/${batchId}/badge`, json({}))).json()) as any
+    expect(badge.verified).toBe(false)
+
+    const pub = await t.call(`/api/submit/bulk/${batchId}/review`, json({ name: 'Ledgerly Pro', shortDescription: 'Invoices that chase themselves.' }))
+    expect(pub.status).toBe(200)
+    const item = await finish(t, batchId)
+    expect(item.state).toBe('done')
+    const p = t.store.byUrl('https://ledgerly.dev/')!
+    expect(item.url).toBe(`https://built.indie.pit.world/p/${p.slug}`)
+    expect(p.status).toBe('live')
+    expect(p.name).toBe('Ledgerly Pro')
+    expect(p.tagline).toBe('Invoices that chase themselves.')
+    expect(p.extras.source).toBe('guided')
+    expect(p.extras.category).toBe('finance')
+    expect(p.submitterUser).toBeNull()
+    expect(p.verifiedAt).toBeNull()
+    expect(p.screenshot).toBe('home.png')
+
+    // The listing page: the package's networks in our chips, "<name>, found on built.indie".
+    const html = await (await t.call(`/p/${p.slug}`)).text()
+    const page = encodeURIComponent(`https://built.indie.pit.world/p/${p.slug}`)
+    const words = encodeURIComponent('Ledgerly Pro, found on built.indie')
+    expect(html).toContain(`https://social.w3bs.org/intent/compose?text=${words}%20${page}`)
+    expect(html).toContain(`https://x.com/intent/post?text=${words}&amp;url=${page}`)
+    expect(html).toContain(`https://bsky.app/intent/compose?text=${words}%20${page}`)
+    for (const net of ['x', 'bluesky', 'w3bs', 'mastodon', 'linkedin', 'reddit', 'hn', 'threads', 'facebook', 'telegram', 'whatsapp', 'email', 'copy']) {
+      expect(html).toContain(`data-share="${net}"`)
+      // Every network on the row is one the share beacon counts.
+      expect((await t.call(`/p/${p.slug}/share?net=${net}`, { method: 'POST' })).status).toBe(200)
+    }
+    expect(html).toContain(`data-copy="https://built.indie.pit.world/p/${p.slug}"`)
+    expect(html).toContain('<script src="/share.js" defer></script>')
+    expect(share('https://built.indie.pit.world', { slug: 'a-b', name: 'A & "B"' })).toContain('data-text="A &amp; &quot;B&quot;, found on built.indie"')
+  })
+
+  test('badge: found in the Badge step, the listing is verified the way every badge is', async () => {
+    const t = setup()
+    const { batchId } = await held(t, 'gigmap.fm')
+    const badge = (await (await t.call(`/api/submit/bulk/${batchId}/badge`, json({}))).json()) as any
+    expect(badge.verified).toBe(true)
+    expect(badge.href).toContain('built.indie.pit.world/for')
+    await t.call(`/api/submit/bulk/${batchId}/review`, json({}))
+    expect((await finish(t, batchId)).state).toBe('done')
+    const p = t.store.byUrl('https://gigmap.fm/')!
+    expect(p.status).toBe('live')
+    expect(p.verifiedAt).not.toBeNull()
+    expect(await (await t.call(`/p/${p.slug}`)).text()).toContain('✓ Verified')
+  })
+
+  test('badge added after the listing is live: Verify again marks it', async () => {
+    const t = setup()
+    const was = PAGES['https://bandly.io/']!
+    try {
+      const { batchId } = await held(t, 'bandly.io')
+      await t.call(`/api/submit/bulk/${batchId}/review`, json({}))
+      await finish(t, batchId)
+      expect(t.store.byUrl('https://bandly.io/')!.verifiedAt).toBeNull()
+      PAGES['https://bandly.io/'] = was.replace('</body>', `${siteBadgeSnippet('https://built.indie.pit.world', 'https://bandly.io/')}</body>`)
+      const badge = (await (await t.call(`/api/submit/bulk/${batchId}/badge`, json({}))).json()) as any
+      expect(badge.verified).toBe(true)
+      expect(t.store.byUrl('https://bandly.io/')!.verifiedAt).not.toBeNull()
+    } finally {
+      PAGES['https://bandly.io/'] = was
+    }
+  })
+
+  test('a signed-in member keeps the listing they launched; a pasted list stays unowned', async () => {
+    const t = setup()
+    const user = t.store.findOrCreateUser('maker@example.com')
+    const key = t.store.newApiKey(user.id)
+    const launched: string[] = []
+    t.service.onLaunched = (id, p) => void launched.push(`${id}:${p.slug}`)
+    const { batchId } = await held(t, 'ledgerly.dev', { authorization: `Bearer ${key}` })
+    await t.call(`/api/submit/bulk/${batchId}/review`, json({}))
+    await finish(t, batchId)
+    const p = t.store.byUrl('https://ledgerly.dev/')!
+    expect(p.status).toBe('live')
+    expect(p.submitterUser).toBe(user.id)
+    expect(t.store.canEdit(p, user)).toBe(true)
+    expect(launched).toEqual([`${user.id}:${p.slug}`])
+
+    const q = (await (await t.post(['bandly.io'], { authorization: `Bearer ${key}` })).json()) as any
+    await finish(t, q.batchId)
+    expect(t.store.byUrl('https://bandly.io/')!.submitterUser).toBeNull()
+    expect(t.store.byUrl('https://bandly.io/')!.extras.source).toBe('bulk')
+  })
+
+  test('MCP and client: review, badge and share links', async () => {
+    const t = setup()
+    const client = new BuiltIndieClient('http://localhost', undefined, ((input: string | URL, init?: RequestInit) => t.app.fetch(new Request(String(input), init), { ip: '9.9.9.9' })) as unknown as typeof fetch)
+    const q = await client.bulkSubmit('ledgerly.dev', { review: true })
+    for (let i = 0; i < 400 && (await client.bulkStatus(q.batchId)).items[0]!.stages.publish.status !== 'review'; i++) {
+      await t.bulk.bulk.tick()
+      await new Promise((ok) => setTimeout(ok, 10))
+    }
+    expect((await client.bulkBadge(q.batchId)).verified).toBe(false)
+    await client.bulkReview(q.batchId, { tags: ['billing'] })
+    await finish(t, q.batchId)
+    const p = t.store.byUrl('https://ledgerly.dev/')!
+    expect(p.tags).toContain('billing')
+
+    const server = createMcpServer(client) as any
+    const tools = Object.keys(server._registeredTools)
+    for (const name of ['submit_domains', 'batch_status', 'review_listing', 'verify_badge', 'share_links']) expect(tools).toContain(name)
+    const out = await server._registeredTools.share_links.handler({ slug: p.slug }, {})
+    const links = JSON.parse(out.content[0].text)
+    expect(links.text).toBe(`${p.name}, found on built.indie`)
+    expect(links.links.map((l: any) => l.id)).toEqual(['x', 'bluesky', 'w3bs', 'mastodon', 'linkedin', 'reddit', 'hackernews', 'threads', 'facebook', 'telegram', 'whatsapp', 'email'])
+    expect(links.links.find((l: any) => l.id === 'w3bs').href).toContain('https://social.w3bs.org/intent/compose?text=')
   })
 })

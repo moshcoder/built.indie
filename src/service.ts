@@ -286,18 +286,34 @@ export class BuiltIndie {
    * OpenProfile), reusing bulk submit's screenshot, then the model's words and category win. Live at once
    * and unowned, like an anonymous launch: whoever pasted a list does not own the sites on it; owners claim.
    */
-  async bulkLaunch(r: { url: string; short: string; long: string; category: string | null; tags: string[]; screenshot: Uint8Array | null; submitter: string }): Promise<{ product: Product; existing: boolean }> {
-    const got = await this.submit({ url: r.url }, r.submitter, null, true, { screenshot: r.screenshot, source: 'bulk', shoot: false })
+  async bulkLaunch(r: {
+    url: string
+    short: string
+    long: string
+    category: string | null
+    tags: string[]
+    screenshot: Uint8Array | null
+    submitter: string
+    /** A guided launch: the name its submitter read (and may have fixed) in the Review step. */
+    name?: string
+    /** A guided launch by a signed-in member: theirs to edit until it is claimed, and it pays what a launch pays. */
+    user?: User | null
+    source?: 'bulk' | 'guided'
+  }): Promise<{ product: Product; existing: boolean }> {
+    const source = r.source ?? 'bulk'
+    const got = await this.submit({ url: r.url }, r.submitter, r.user ?? null, true, { screenshot: r.screenshot, source, shoot: false })
     if (got.existing) return got
     const p = got.product
     // The tagline is one line of 90 (the edit form's limit); the model's sentence is the same everywhere, the page's own is not.
     const product = this.store.update(p.id, {
+      ...(r.name?.trim() ? { name: clip(r.name, 60) } : {}),
       tagline: tagline(r.short) || p.tagline,
       description: clip(r.long, 1200) || p.description,
       tags: cleanTags([...p.tags, ...r.tags]),
-      extras: { ...p.extras, category: r.category, source: 'bulk' },
+      extras: { ...p.extras, category: r.category, source },
     })!
-    return { product, existing: false }
+    // A member's launch starts as a draft (submit); the Review step was the check, so it goes live here.
+    return { product: product.status === 'draft' ? this.publish(product) : product, existing: false }
   }
 
   /** A listing from what staff typed alone, for a homepage that will not be read: no pictures, no record. */

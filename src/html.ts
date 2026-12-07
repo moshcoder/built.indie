@@ -14,6 +14,8 @@ import { ringFooter, ringFooterOptions, setRingFooterOptions } from './ring-foot
 import { icon, SOCIAL_ICONS } from './icons.js'
 import { COLUMNS as PROFILE_COLUMNS, renderProfileFields } from '@profullstack/profile'
 import type { PublicEndpoint } from '@profullstack/webhooks'
+import { shareLinks } from '@profullstack/bulk-submit/share'
+import { SHARE_SCRIPT_PATH, SITE_NAME } from './bulk.js'
 import { WEBHOOK_EVENTS } from './service.js'
 
 export const REPO = 'https://github.com/moshcoder/built.indie'
@@ -357,19 +359,23 @@ export function browsePage(ctx: Ctx, r: Result, d: { path: string; heading?: str
   })
 }
 
-/** Share intents. Each click sends a beacon to /p/<slug>/share?net=… first (app.js): a signed-in member earns karma. */
-function share(origin: string, p: Product): string {
+/** A share network's icon in our set (none: the label stands alone) and the name the karma beacon knows it by. */
+const SHARE_ICONS: Record<string, string> = { x: 'x', bluesky: 'bluesky', w3bs: 'globe', mastodon: 'share', linkedin: 'linkedin', reddit: 'reddit', hackernews: 'code', threads: 'share', facebook: 'facebook', telegram: 'telegram', whatsapp: 'whatsapp', email: 'mail' }
+const SHARE_BEACON: Record<string, string> = { hackernews: 'hn' }
+
+/**
+ * The share row: @profullstack/bulk-submit's network list ("<name>, found on built.indie") in our chips.
+ * Plain links, so they work without JavaScript. Each click sends a beacon to /p/<slug>/share?net=… first
+ * (app.js): a signed-in member earns karma. The package's script (SHARE_SCRIPT_PATH) adds the native share
+ * sheet and asks which Mastodon server to post from.
+ */
+export function share(origin: string, p: Pick<Product, 'slug' | 'name'>): string {
   const url = `${origin}/p/${p.slug}`
-  const text = `${p.name}: ${p.tagline || p.domain}. Launched on built.indie, upvote it 👇`
-  const links: [string, string, string, string][] = [
-    ['X', 'x', 'x', `https://x.com/intent/post?text=${enc(text)}&url=${enc(url)}`],
-    ['Bluesky', 'bluesky', 'bluesky', `https://bsky.app/intent/compose?text=${enc(`${text} ${url}`)}`],
-    ['Mastodon', 'mastodon', 'share', `https://mastodonshare.com/?text=${enc(text)}&url=${enc(url)}`],
-    ['LinkedIn', 'linkedin', 'linkedin', `https://www.linkedin.com/sharing/share-offsite/?url=${enc(url)}`],
-    ['Reddit', 'reddit', 'reddit', `https://www.reddit.com/submit?url=${enc(url)}&title=${enc(`${p.name}: ${p.tagline}`)}`],
-    ['Hacker News', 'hn', 'code', `https://news.ycombinator.com/submitlink?u=${enc(p.url)}&t=${enc(`Show HN: ${p.name} – ${p.tagline}`)}`],
-  ]
-  return `<div class="share" data-share-slug="${esc(p.slug)}">${links.map(([n, net, ic, h]) => `<a class="chip" href="${esc(h)}" target="_blank" rel="noopener" data-share="${net}">${icon(ic)} ${esc(n)}</a>`).join('')}<button class="chip" data-copy="${esc(url)}" data-share="copy">${icon('link')} Copy link</button></div>`
+  const links = shareLinks({ url, title: p.name, site: SITE_NAME })
+  const text = `${p.name}, found on ${SITE_NAME}`
+  return `<div class="share pf-share" data-share-slug="${esc(p.slug)}" data-url="${esc(url)}" data-title="${esc(p.name)}" data-text="${esc(text)}">${links
+    .map((l) => `<a class="chip" href="${esc(l.href)}" target="_blank" rel="noopener nofollow" title="Share on ${esc(l.label)}" data-sh="${esc(l.id)}" data-share="${esc(SHARE_BEACON[l.id] ?? l.id)}">${icon(SHARE_ICONS[l.id] ?? '')} ${esc(l.label)}</a>`)
+    .join('')}<button type="button" class="chip" data-copy="${esc(url)}" data-share="copy">${icon('link')} Copy link</button><button type="button" class="chip" data-sh="native" hidden>${icon('share')} More</button></div><script src="${SHARE_SCRIPT_PATH}" defer></script>`
 }
 
 /** A comment or review as the page shows it: the public name and karma, never the email. */
@@ -541,19 +547,26 @@ ${!adult && (d.payments || d.canEdit) ? `<details class="card" id="feature"${d.c
   })
 }
 
-export function submitPage(ctx: Ctx, d: { values?: Record<string, string>; error?: { message: string; field?: string } } = {}): string {
+/**
+ * /submit: the guided launch (Website, Screenshot, Review, Badge, Live; `widget` is src/bulk.ts's guidedWidget)
+ * in our layout. The one-URL form it grew from stays under "More options": it names the maker, lists an
+ * adult site, gives a signed-in member a draft to edit, and works without JavaScript.
+ */
+export function submitPage(ctx: Ctx, d: { widget?: string; values?: Record<string, string>; error?: { message: string; field?: string } } = {}): string {
+  const v = d.values ?? {}
+  const direct = Boolean(d.error || v.makerName || v.makerProfile || v.category)
   return layout({
     ctx,
     title: 'Launch your product · built.indie',
     description: 'Paste your URL; we fetch the rest. Free, no account.',
     path: '/submit',
-    body: `<h1 class="page-h">Launch your product</h1>
-<div class="card">${submitForm(false, d.values, d.error)}</div>
+    body: `${d.widget ?? '<h1 class="page-h">Launch your product</h1>'}
+<details class="card launch-more"${direct || !d.widget ? ' open' : ''}><summary>More options <span class="muted">(name the maker, list an adult site, or launch without the steps)</span></summary>${submitForm(false, d.values, d.error)}</details>
 <p class="muted bulk-link">${icon('rocket')} Many sites? <a href="/launch/bulk">Launch in bulk</a>: paste a list of domains and each one is checked, described and launched on its own.</p>
 <div class="grid3">
-  <div class="card"><h2><span class="step-n">1</span>Paste</h2><p class="muted">Your URL. We read the page like a browser, plus <code>/llms.txt</code>, <code>/.well-known/opensite.json</code> and your <code>openprofile.md</code>.</p></div>
-  <div class="card"><h2><span class="step-n">2</span>Check</h2><p class="muted">Fix the name or tagline, drop a screenshot, add a video. Then publish.</p></div>
-  <div class="card"><h2><span class="step-n">3</span>Share</h2><p class="muted">Today’s board resets at midnight UTC. Share your link, add the badge, collect upvotes.</p></div>
+  <div class="card"><h2><span class="step-n">1</span>Paste</h2><p class="muted">Your URL. We check it is a real, safe site, read it like a browser (plus <code>/llms.txt</code>, <code>/.well-known/opensite.json</code> and your <code>openprofile.md</code>) and take a screenshot.</p></div>
+  <div class="card"><h2><span class="step-n">2</span>Review</h2><p class="muted">Read the listing we wrote. Fix the name, the description, the category or the tags, then publish. Left alone, it publishes itself after 30 minutes.</p></div>
+  <div class="card"><h2><span class="step-n">3</span>Badge and share</h2><p class="muted">The badge on your homepage earns a followed link and the ✓. Today’s board resets at midnight UTC: share your link and collect upvotes.</p></div>
 </div>`,
   })
 }
@@ -881,7 +894,7 @@ curl -X POST ${o}/api/v1/products/&lt;slug&gt;/comments -H 'authorization: Beare
 curl -X DELETE ${o}/api/v1/comments/&lt;id&gt; -H 'authorization: Bearer bi_…'     # your own (the points go back)
 curl ${o}/api/v1/products/&lt;slug&gt;/reviews
 curl -X POST ${o}/api/v1/products/&lt;slug&gt;/reviews -H 'authorization: Bearer bi_…' -d '{"rating":5,"body":"…"}'
-curl -X POST ${o}/api/v1/products/&lt;slug&gt;/share -H 'authorization: Bearer bi_…' -d '{"network":"bluesky"}'   # x|bluesky|linkedin|reddit|hn|mastodon|copy</pre>
+curl -X POST ${o}/api/v1/products/&lt;slug&gt;/share -H 'authorization: Bearer bi_…' -d '{"network":"bluesky"}'   # x|bluesky|w3bs|mastodon|linkedin|reddit|hn|threads|facebook|telegram|whatsapp|email|copy</pre>
 <p class="muted small">Claiming, the easy way: the badge. <code>GET …/claim</code> answers a wide <code>badge</code> and square <code>squareBadge</code> snippet next to the DNS <code>record</code>; put either on your homepage (<code>&lt;img src="${o}/images.svg?id=&lt;id&gt;"&gt;</code> or add <code>&amp;shape=square</code>, the id is yours for that listing) and the <code>POST</code> answers <code>{"claimed": true, "method": "badge"}</code>. It also earns the followed link and the ✓ in the same step.</p>
 <p class="muted small">OpenSite (logicsrc.com/docs/opensite): <code>GET /api/v1/sites?url=…</code>, <code>POST /api/v1/sites</code>, and every product at <code>/p/&lt;slug&gt;/opensite.json</code>. OpenProfile: <code>/p/&lt;slug&gt;/openprofile.md</code>, <code>/makers/&lt;id&gt;/openprofile.md</code>.</p></div>
 <div class="card" id="bulk"><h2>Bulk launch</h2>

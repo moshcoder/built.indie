@@ -15,7 +15,7 @@ import { Auth, consoleMailer, resendMailer, safeNext, SESSION_COOKIE, validEmail
 import { Store, type Comment, type Product, type Review, type User, type Window } from './db.js'
 import { privateAddress } from './fetch.js'
 import { ADULT, ADULT_LABEL, CATEGORY_LABELS, isAdult, parseQuery, queryString, search, wantsAdult, type Result } from './browse.js'
-import { BULK_BASE, BULK_LIMITS, BULK_SCRIPT_PATH, bulkScript, bulkWidget, createBulk, mountBulk, sweepStaged, type Bulk } from './bulk.js'
+import { BULK_BASE, BULK_LIMITS, BULK_SCRIPT_PATH, GUIDED_SCRIPT_PATH, SHARE_SCRIPT_PATH, bulkScript, bulkWidget, createBulk, guidedScript, guidedWidget, mountBulk, shareScript, sweepStaged, type Bulk } from './bulk.js'
 import { badgeSvg, launchBadgeSvg, boardPage, bulkPage, browsePage, cardImage, claimBadgeSnippet, claimMarkdown, claimPage, editPage, esc, helpPage, homePage, inviteLanding, invitePage, leaderboardPage, loginPage, makerPage, mePage, messagePage, productPage, submitPage, tagsPage, type CommentView, type Ctx, type InviterRow, type ReviewView } from './html.js'
 import { normalizeTag } from './tags.js'
 import { siteLeaderboard } from './leaderboard.js'
@@ -43,7 +43,8 @@ const CSP = [
   "script-src 'self' https://crawlproof.com https://cdn.jsdelivr.net",
   // The shared footer's publisher marks are served by OpenIcon HQ.
   // The shared footer's marks and copyright logo are remote images.
-  "img-src 'self' data: https://logicsrc.com https://pwamart.com https://profullstack.com",
+  // PUBLIC_ORIGIN: a screenshot in the guided launch's Review step is addressed there, whichever name the page was opened on.
+  `img-src 'self' data: ${PUBLIC_ORIGIN} https://logicsrc.com https://pwamart.com https://profullstack.com`,
   "connect-src 'self' https://crawlproof.com",
   'frame-src https://crawlproof.com https://www.youtube-nocookie.com https://player.vimeo.com https://www.loom.com',
   "manifest-src 'self'",
@@ -355,11 +356,18 @@ export function createApp(deps: Deps) {
   app.get('/launch', (c) => c.redirect('/submit'))
   app.get('/launch/bulk', (c) => page(c, bulkPage(ctxOf(c), bulkWidget(), { anonymous: BULK_LIMITS.anonymousPerIpPerDay, member: BULK_LIMITS.memberPerDay })))
   app.get(BULK_SCRIPT_PATH, (c) => c.body(bulkScript(), 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=300' }))
-  // A form on another site must not spend a signed-in visitor's daily allowance.
-  app.use(BULK_BASE, async (c, next) => {
+  // The guided launch on /submit and the share row on listing pages: their scripts, from our own origin.
+  app.get(GUIDED_SCRIPT_PATH, (c) => c.body(guidedScript(), 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=300' }))
+  app.get(SHARE_SCRIPT_PATH, (c) => c.body(shareScript(), 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=300' }))
+  // The package's own guided page is ours at /submit.
+  app.get(`${BULK_BASE}/guided`, (c) => c.redirect('/submit'))
+  // A form on another site must not spend a signed-in visitor's daily allowance, publish a held listing or run a badge check.
+  const sameSiteOnly = async (c: Context<Env>, next: () => Promise<void>) => {
     if (c.req.method === 'POST' && crossSite(c)) return c.json({ error: 'forbidden', detail: 'submit from built.indie, or call the API without a browser' }, 403)
     await next()
-  })
+  }
+  app.use(BULK_BASE, sameSiteOnly)
+  app.use(`${BULK_BASE}/*`, sameSiteOnly)
   mountBulk(app, bulk, {
     origin,
     isAdmin,
@@ -371,11 +379,11 @@ export function createApp(deps: Deps) {
   if (deps.indexNowKey && /^[A-Za-z0-9-]{8,128}$/.test(deps.indexNowKey)) app.get(`/${deps.indexNowKey}.txt`, (c) => c.text(deps.indexNowKey!))
 
   // Launching.
-  app.get('/submit', (c) => page(c, submitPage(ctxOf(c), { values: { url: c.req.query('url') ?? '' } })))
+  app.get('/submit', (c) => page(c, submitPage(ctxOf(c), { widget: guidedWidget(c.req.query('url') ?? ''), values: { url: c.req.query('url') ?? '' } })))
   app.post('/submit', async (c) => {
     const form = (await c.req.parseBody()) as Record<string, string>
-    if (crossSite(c)) return page(c, submitPage(ctxOf(c), { values: form, error: { message: 'Launch from this site, please.' } }), 403)
-    if (!readLimit.allow(`read:${ip(c)}`)) return page(c, submitPage(ctxOf(c), { values: form, error: { message: 'Too many launches from you. Wait a few minutes.' } }), 429)
+    if (crossSite(c)) return page(c, submitPage(ctxOf(c), { widget: guidedWidget(), values: form, error: { message: 'Launch from this site, please.' } }), 403)
+    if (!readLimit.allow(`read:${ip(c)}`)) return page(c, submitPage(ctxOf(c), { widget: guidedWidget(), values: form, error: { message: 'Too many launches from you. Wait a few minutes.' } }), 429)
     try {
       const user = sessionUser(c)
       const r = await service.submit({ url: form.url ?? '', makerName: form.makerName, makerProfile: form.makerProfile, category: form.category }, store.voterFor(ip(c)), user)
@@ -384,8 +392,8 @@ export function createApp(deps: Deps) {
     } catch (e) {
       if (!(e instanceof InputError)) console.error('submit', e)
       // Picking Adult (18+) without an account: told to sign in, in the form's own words.
-      if (e instanceof InputError && e.field === 'category' && !sessionUser(c)) return page(c, submitPage(ctxOf(c), { values: form, error: { message: 'Sign in to submit to the Adult (18+) category.', field: 'category' } }), 401)
-      return page(c, submitPage(ctxOf(c), { values: form, error: { message: e instanceof Error ? e.message : String(e), ...(e instanceof InputError && e.field ? { field: e.field } : {}) } }), e instanceof InputError ? 400 : 502)
+      if (e instanceof InputError && e.field === 'category' && !sessionUser(c)) return page(c, submitPage(ctxOf(c), { widget: guidedWidget(), values: form, error: { message: 'Sign in to submit to the Adult (18+) category.', field: 'category' } }), 401)
+      return page(c, submitPage(ctxOf(c), { widget: guidedWidget(), values: form, error: { message: e instanceof Error ? e.message : String(e), ...(e instanceof InputError && e.field ? { field: e.field } : {}) } }), e instanceof InputError ? 400 : 502)
     }
   })
 

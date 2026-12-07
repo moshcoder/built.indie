@@ -86,8 +86,18 @@ export class BuiltIndieClient {
   }
 
   /** Queue many domains at once: each is validated, scanned, described and launched on its own (50 a day without a key, 1,000 with one). */
-  bulkSubmit(domains: string | string[]): Promise<BulkQueued> {
-    return this.call('POST', '/api/submit/bulk', { domains })
+  bulkSubmit(domains: string | string[], o: { /** Hold each listing before it goes live, to read and edit it with bulkReview; a held listing publishes itself after 30 minutes. */ review?: boolean } = {}): Promise<BulkQueued> {
+    return this.call('POST', '/api/submit/bulk', { domains, ...(o.review ? { review: true } : {}) })
+  }
+
+  /** Publish a listing submitted with review: true, with optional edits to what was written. */
+  bulkReview(batchId: string, edits: { name?: string; shortDescription?: string; longDescription?: string; category?: string; tags?: string[] | string } = {}): Promise<BulkItem> {
+    return this.call('POST', `/api/submit/bulk/${encodeURIComponent(batchId)}/review`, edits)
+  }
+
+  /** Does the submitted site's homepage link back to built.indie? `html` is the badge to add when it does not. */
+  bulkBadge(batchId: string): Promise<{ verified: boolean; reason: string; href: string | null; html: string }> {
+    return this.call('POST', `/api/submit/bulk/${encodeURIComponent(batchId)}/badge`, {})
   }
 
   /** Where a bulk batch is: every domain with its four stages and the reason for each. */

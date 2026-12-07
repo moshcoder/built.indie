@@ -84,7 +84,19 @@ builtindie launch --bulk < domains.txt                                    # foll
 builtindie bulk-status <batchId>
 ```
 
-MCP: `submit_domains { domains }`, `batch_status { batchId, full? }`. Env: `C0MPUTE_API_KEY` (an `ik_live_` account key), `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` (fallbacks), `BULK_SUBMIT_C0MPUTE_TIMEOUT_MS` (default 15 s with a fallback key), `INDEXNOW_KEY` (served at `/<key>.txt`).
+## Guided launch and share links (0.12.0)
+
+`/submit` is now the guided one-site launch from `@profullstack/bulk-submit` 0.2: **Website, Screenshot, Review, Badge, Live**. Paste one URL; it is validated, scanned, described and screenshotted like a bulk domain, then held (`review: true`) so you can fix the name, descriptions, category and tags before it publishes (left alone, it publishes itself after 30 minutes). The Badge step hands out the same by-site badge the shared footer uses (`/for.svg?site=`); it is optional, and when found it verifies the listing the usual way (followed link and the ✓). A signed-in member keeps a guided launch as theirs to edit, like a one-URL launch. The homepage's one-box form hands its URL to `/submit` and starts the first step. The old one-URL form stays under "More options" (maker, Adult (18+), works without JavaScript); DNS-TXT and badge claims are unchanged.
+
+Every listing page carries a share row ("<name>, found on built.indie"): X, Bluesky, W3BS Social, Mastodon, LinkedIn, Reddit, Hacker News, Threads, Facebook, Telegram, WhatsApp, email and copy link. Plain links, so they work without JavaScript; each counts toward share karma.
+
+```sh
+curl -X POST https://built.indie.pit.world/api/submit/bulk -H 'content-type: application/json' -d '{"url":"yourproduct.com","review":true}'
+curl -X POST https://built.indie.pit.world/api/submit/bulk/<batchId>/badge -H 'content-type: application/json' -d '{}'
+curl -X POST https://built.indie.pit.world/api/submit/bulk/<batchId>/review -H 'content-type: application/json' -d '{"name":"Acme"}'
+```
+
+MCP: `submit_domains { domains, review? }`, `review_listing { batchId, ...edits }`, `verify_badge { batchId }`, `share_links { slug, mastodon? }`, `batch_status { batchId, full? }`. Env: `C0MPUTE_API_KEY` (an `ik_live_` account key), `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` (fallbacks), `BULK_SUBMIT_C0MPUTE_TIMEOUT_MS` (default 15 s with a fallback key), `INDEXNOW_KEY` (served at `/<key>.txt`).
 
 ## Run your own
 
