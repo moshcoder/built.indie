@@ -232,8 +232,10 @@ describe('the site', () => {
     // The same site again comes back as the existing listing.
     expect((await call('/submit', form({ url: 'https://www.acme.test/' }))).headers.get('location')).toBe('/p/acme?existing=1')
     const homeResponse = await call('/')
-    expect(homeResponse.headers.get('content-security-policy')).toContain('https://logicsrc.com')
-    expect(homeResponse.headers.get('content-security-policy')).toContain('https://profullstack.com')
+    // Footer badges come from ~16 hosts: images (only) may load from any https host; nothing else widens.
+    expect(homeResponse.headers.get('content-security-policy')).toContain("img-src 'self' data: https:;")
+    expect(homeResponse.headers.get('content-security-policy')).toContain("default-src 'none'")
+    expect(homeResponse.headers.get('content-security-policy')).toContain("script-src 'self' https://crawlproof.com https://cdn.jsdelivr.net;")
     expect(homeResponse.headers.get('content-security-policy')).toContain("form-action 'self' https://coinpayportal.com https://pit.world")
     const home = await homeResponse.text()
     expect(home).toContain('/p/acme')

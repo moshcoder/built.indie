@@ -41,10 +41,9 @@ const CSP = [
   "default-src 'none'",
   "style-src 'self' 'unsafe-inline'",
   "script-src 'self' https://crawlproof.com https://cdn.jsdelivr.net",
-  // The shared footer's publisher marks are served by OpenIcon HQ.
-  // The shared footer's marks and copyright logo are remote images.
-  // PUBLIC_ORIGIN: a screenshot in the guided launch's Review step is addressed there, whichever name the page was opened on.
-  `img-src 'self' data: ${PUBLIC_ORIGIN} https://logicsrc.com https://pwamart.com https://profullstack.com`,
+  // The shared footer renders badge and mark images from ~16 hosts, and a guided-launch screenshot is
+  // addressed at PUBLIC_ORIGIN whichever name the page was opened on: images (only) may load from any https host.
+  "img-src 'self' data: https:",
   "connect-src 'self' https://crawlproof.com",
   'frame-src https://crawlproof.com https://www.youtube-nocookie.com https://player.vimeo.com https://www.loom.com',
   "manifest-src 'self'",
