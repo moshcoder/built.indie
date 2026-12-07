@@ -7,7 +7,7 @@
  * https://built.indie.pit.world, which is the address we hand out (badges,
  * share links, feeds) because it works for everybody.
  */
-import { startRingFooterRefresh } from './ring-footer.js'
+import { ringFooterScriptHashes, startRingFooterRefresh } from './ring-footer.js'
 import { Hono, type Context } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { leaderboard } from '@profullstack/leaderboard/hono'
@@ -241,7 +241,11 @@ export function createApp(deps: Deps) {
 
   app.use('*', async (c, next) => {
     await next()
-    if (!c.res.headers.has('content-security-policy')) for (const [k, v] of Object.entries(SECURITY_HEADERS)) c.header(k, v)
+    if (c.res.headers.has('content-security-policy')) return
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) c.header(k, v)
+    // The footer's inline newsletter script, by hash; script-src still takes no 'unsafe-inline'.
+    const footerScripts = ringFooterScriptHashes()
+    if (footerScripts) c.header('content-security-policy', CSP.replace("script-src 'self'", `script-src 'self' ${footerScripts}`))
   })
 
   // ?ref=<a member's invite code> on any page is their invite link too: the same bi_ref cookie

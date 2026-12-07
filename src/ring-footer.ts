@@ -8,6 +8,7 @@
  * minutes (a footer release reaches us with no redeploy). A failed refresh keeps
  * the last good copy. Our CSP allows inline styles, so the template CSS stays on.
  */
+import { createHash } from 'node:crypto'
 import { escapeHtml as escapeFooterHtml, footerHtml, footerHtmlSync } from '@profullstack/footer'
 
 type FooterOptions = Parameters<typeof footerHtmlSync>[0]
@@ -39,6 +40,28 @@ export function ringFooter(path = '/'): string {
   const slug = /^\/p\/([a-z0-9-]+)(?:\/|$)/i.exec(path)?.[1]
   const href = slug ? `${SITE}p/${slug}` : SITE
   return html.replace(`href="${CURRENT_LISTING_HREF}"`, `href="${escapeFooterHtml(href)}"`)
+}
+
+let hashedFor: string | null = null
+let hashes = ''
+
+/**
+ * CSP 'sha256-…' sources for the footer's inline scripts (the newsletter form's wireSubscribe,
+ * which posts to pit.world and reports inline). script-src takes no 'unsafe-inline' and the
+ * footer is a cached string, so a per-request nonce cannot reach it; a hash of the exact script
+ * text can. Recomputed when the footer changes. Same approach as ad.network.
+ */
+export function ringFooterScriptHashes(): string {
+  if (hashedFor !== html) {
+    const out: string[] = []
+    for (const m of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) {
+      if (/\ssrc=/.test(m[0].slice(0, m[0].indexOf('>')))) continue
+      out.push(`'sha256-${createHash('sha256').update(m[1] ?? '', 'utf8').digest('base64')}'`)
+    }
+    hashes = out.join(' ')
+    hashedFor = html
+  }
+  return hashes
 }
 
 /** Accept a rendered footer only when it still links the ring. */
