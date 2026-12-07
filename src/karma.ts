@@ -29,7 +29,7 @@ export type KarmaAction = keyof typeof POINTS
 export const DAILY_CAPS: Partial<Record<KarmaAction, number>> = { vote: 20, comment: 10, share: 5 }
 
 /** The share intents we track: one paid click per listing per network per day. */
-export const SHARE_NETWORKS = ['x', 'bluesky', 'linkedin', 'reddit', 'hn', 'mastodon', 'copy'] as const
+export const SHARE_NETWORKS = ['x', 'bluesky', 'w3bs', 'mastodon', 'linkedin', 'reddit', 'hn', 'threads', 'facebook', 'telegram', 'whatsapp', 'email', 'copy'] as const
 export type ShareNetwork = (typeof SHARE_NETWORKS)[number]
 
 export const MIN_REVIEW_CHARS = 30

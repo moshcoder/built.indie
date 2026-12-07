@@ -9,6 +9,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
+import { shareLinks } from '@profullstack/bulk-submit/share'
 import { BuiltIndieClient, type SearchFilters } from './client.js'
 import { VERSION } from './version.js'
 
@@ -41,8 +42,40 @@ export function createMcpServer(client = new BuiltIndieClient()): McpServer {
   server.tool(
     'submit_domains',
     'Launch many sites at once (bulk launch, no human step). Each domain is validated (DNS, public address, HTTPS HTML, not parked, not already listed), scanned (ThreatCrush reputation, adult, noindex), read and described by AI with a category from built.indie\'s list, screenshotted and put live. Returns a batchId at once; follow it with batch_status. 50 domains a day without BUILTINDIE_KEY, 1,000 with one.',
-    { domains: z.union([z.string().min(3), z.array(z.string().min(3)).min(1)]).describe('Domains or URLs: an array, or one string with one per line (commas and spaces work too)') },
-    wrap((a: { domains: string | string[] }) => client.bulkSubmit(a.domains)),
+    {
+      domains: z.union([z.string().min(3), z.array(z.string().min(3)).min(1)]).describe('Domains or URLs: an array, or one string with one per line (commas and spaces work too)'),
+      review: z.boolean().optional().describe('Hold each listing before it goes live so it can be read (batch_status) and edited or published with review_listing. A held listing publishes itself after 30 minutes.'),
+    },
+    wrap((a: { domains: string | string[]; review?: boolean }) => client.bulkSubmit(a.domains, { review: a.review })),
+  )
+  server.tool(
+    'review_listing',
+    'Publish a listing that was submitted with submit_domains review: true, with optional edits to its name, descriptions, category and tags. batch_status shows what was written first (items[].review) and says awaiting: "review" when it is ready.',
+    {
+      batchId: z.string().min(3).max(64).describe('From submit_domains (submitted with review: true)'),
+      name: z.string().max(80).optional(),
+      shortDescription: z.string().max(200).optional().describe('One line, plain text'),
+      longDescription: z.string().max(2000).optional().describe('Plain text, no links'),
+      category: z.string().optional().describe("One of built.indie's category labels (list_categories)"),
+      tags: z.array(z.string()).optional(),
+    },
+    wrap(({ batchId, ...edits }: { batchId: string; name?: string; shortDescription?: string; longDescription?: string; category?: string; tags?: string[] }) => client.bulkReview(batchId, edits)),
+  )
+  server.tool(
+    'verify_badge',
+    "Check that a submitted site's homepage links back to built.indie (the badge). Works while a listing is held for review and after it is live. Verified earns the followed link and the ✓. Returns the badge HTML to add when it is not there.",
+    { batchId: z.string().min(3).max(64).describe('From submit_domains') },
+    wrap((a: { batchId: string }) => client.bulkBadge(a.batchId)),
+  )
+  server.tool(
+    'share_links',
+    'Share links for a built.indie listing: X, Bluesky, W3BS Social, Mastodon, LinkedIn, Reddit, Hacker News, Threads, Facebook, Telegram, WhatsApp and email, each one a URL that opens the network with "<name>, found on built.indie" and the listing link filled in.',
+    { slug: z.string().min(1).describe('The listing slug, as in /p/<slug>'), mastodon: z.string().optional().describe('Your Mastodon server, e.g. mastodon.social') },
+    wrap(async (a: { slug: string; mastodon?: string }) => {
+      const p = await client.product(a.slug)
+      const url = `${client.base}/p/${p.slug}`
+      return { url, text: `${p.name}, found on built.indie`, links: shareLinks({ url, title: p.name, site: 'built.indie', mastodon: a.mastodon }) }
+    }),
   )
   server.tool(
     'batch_status',

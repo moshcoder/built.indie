@@ -30,6 +30,18 @@ document.addEventListener('click', async (e) => {
     if (r.ok) count.textContent = String((await r.json()).votes)
   } catch {}
 })
+// The homepage's one-box launch form: hand the URL to the guided launch on /submit (Website, Screenshot,
+// Review, Badge, Live), which starts with it. Without this script the form posts and launches as it always did.
+document.addEventListener('submit', (e) => {
+  const form = e.target
+  if (!form.matches || !form.matches('form.submit-form.compact')) return
+  const url = (form.querySelector('[name=url]')?.value || '').trim()
+  if (!url) return
+  try { sessionStorage.setItem('bi-launch-url', url) } catch { return }
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  location.href = '/submit'
+}, true)
 document.addEventListener('submit', (e) => {
   const form = e.target
   if (form.dataset.confirm && !confirm(form.dataset.confirm)) return e.preventDefault()

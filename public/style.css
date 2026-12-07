@@ -277,6 +277,18 @@ label.check input{width:auto;flex:none}
 .bulk-submit button{background:var(--accent);color:var(--accent-ink);font-weight:700;padding:.75rem 1.2rem;width:auto}
 .bulk-submit li{background:var(--panel);margin:0}
 .bulk-submit .bs-why a{color:var(--accent)}
+/* /submit: the guided launch (same package, same layer). */
+.guided-submit{--bs-accent:var(--accent);--bs-pass:var(--ok);--bs-fail:var(--fail);--bs-bg:var(--bg);--bs-fg:var(--text);--bs-muted:var(--muted);--bs-border:var(--line);--bs-radius:10px;max-width:none;padding:1.5rem 0 0;background:transparent}
+.guided-submit h1{font-size:1.9rem;letter-spacing:-.02em}
+.guided-submit .gs-panel{background:var(--panel)}
+.guided-submit label{margin:0}
+.guided-submit button{background:var(--accent);color:var(--accent-ink);font-weight:700;width:auto}
+.guided-submit button.gs-ghost{background:transparent;color:var(--text)}
+.guided-submit .gs-steps li b{color:var(--bg)}
+.guided-submit .pf-share{--sh-border:var(--line);--sh-accent:var(--accent)}
+.guided-submit .pf-share button{background:transparent;color:inherit;font-weight:400}
+.launch-more{margin-top:1rem}
+.launch-more > summary{margin-top:0}
 .bulk-steps{margin-top:1.5rem}
 .bulk-link{margin:.25rem 0 1rem}
 .bulk-link svg{width:1em;height:1em;vertical-align:-.12em}
