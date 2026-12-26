@@ -66,7 +66,10 @@ export function ringFooterScriptHashes(): string {
 
 /** Accept a rendered footer only when it still links the ring. */
 export function setRingFooter(next: unknown): boolean {
-  if (typeof next !== 'string' || !next.includes('/ring/profullstack') || next.length > 64_000) return false
+  // 256 KB: @profullstack/footer 0.9.4+ adds a favicon per launch directory (~454 of them), so the
+  // rendered footer is ~120 KB. The old 64 KB guard silently rejected every refresh, freezing the
+  // footer at whatever was bundled at build time.
+  if (typeof next !== 'string' || !next.includes('/ring/profullstack') || next.length > 262_144) return false
   html = next
   return true
 }
