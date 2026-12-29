@@ -23,6 +23,7 @@ export const REPO = 'https://github.com/moshcoder/built.indie'
 // The footer's own links; the ring nav and copyright come from @profullstack/footer.
 setRingFooterOptions(
   ringFooterOptions([
+    { label: 'Pricing', href: '/pricing' },
     { label: 'API · CLI · MCP', href: '/help' },
     { label: 'RSS', href: '/feed.xml' },
     { label: 'Source', href: REPO },
@@ -33,7 +34,7 @@ setRingFooterOptions(
 const TRACK_SITE = process.env.CRAWLPROOF_SITE ?? '71b194a4-9ae7-4b79-9ec1-0cf0d5ef203e'
 // WebMCP (@profullstack/webmcp): site_info, open_page, search_site (the JSON search API) and the
 // annotated forms below as tools for the AI agent in the visitor's browser.
-const WEBMCP = `<script type="module" data-webmcp src="https://cdn.jsdelivr.net/npm/@profullstack/webmcp@0/src/embed.js" data-search-api="/api/v1/search?q={query}&limit={limit}&facets=0" data-search="/search?q={query}" data-pages='{"browse":"/search","new":"/new","tags":"/tags","leaderboard":"/leaderboard","launch":"/submit","help":"/help","account":"/me"}'></script>`
+const WEBMCP = `<script type="module" data-webmcp src="https://cdn.jsdelivr.net/npm/@profullstack/webmcp@0/src/embed.js" data-search-api="/api/v1/search?q={query}&limit={limit}&facets=0" data-search="/search?q={query}" data-pages='{"browse":"/search","new":"/new","tags":"/tags","leaderboard":"/leaderboard","launch":"/submit","pricing":"/pricing","help":"/help","account":"/me"}'></script>`
 const TRACKER = TRACK_SITE === 'off' ? '' : `<script data-site="${TRACK_SITE}" src="https://crawlproof.com/stats.js" async></script>`
 
 /**
@@ -114,6 +115,7 @@ ${RING_PLACEHOLDER}
     <a href="/tags">Tags</a>
     <a href="/invite">Invite</a>
     <a href="/leaderboard">Leaderboard</a>
+    <a href="/pricing">Pricing</a>
     <a href="/help">API</a>
     ${o.ctx.user ? '<a href="/me">Mine</a>' : '<a href="/login">Sign in</a>'}
     <a class="btn small-btn" href="/submit">${icon('rocket')} Launch</a>
@@ -193,7 +195,7 @@ function invitePromo(ctx: Ctx, d: { inviters: InviterRow[]; featureDays: number;
   return `<section class="card invite-promo" id="invite">
   <div>
     <h2>${icon('star')} Invite a maker, get Featured free</h2>
-    <p class="muted">${esc(inviteOffer(d.featureDays, d.featureUsd))}</p>
+    <p class="muted">${esc(inviteOffer(d.featureDays, d.featureUsd))} <a href="/pricing">Featured pricing</a></p>
     <p class="row"><a class="btn small-btn" href="${ctx.user ? '/invite' : '/login?next=/invite'}">Get your invite link</a><a class="chip" href="/leaderboard">${icon('trophy')} Top inviters</a></p>
   </div>
   <div><h3 class="mini-h">Top inviters this week</h3>${d.inviters.length ? invitersList(d.inviters) : '<p class="muted small">Nobody yet. Invite one maker who launches and you top the board.</p>'}</div>
@@ -216,7 +218,7 @@ function karmaPromo(ctx: Ctx, d: { karma: { period: 'week' | 'all'; rows: Invite
   return `<section class="card invite-promo karma-promo" id="karma">
   <div>
     <h2>${icon('trophy')} Earn karma, get Featured free</h2>
-    <p class="muted">Launch, upvote, review, comment and share to earn karma. Every 500 karma is a free Featured week (${d.featureDays} days pinned on the homepage).</p>
+    <p class="muted">Launch, upvote, review, comment and share to earn karma. Every 500 karma is a free Featured week (${d.featureDays} days pinned on the homepage). <a href="/pricing">Featured pricing</a></p>
     <p class="row"><a class="btn small-btn" href="${ctx.user ? '/me#karma' : '/login?next=/me'}">${ctx.user ? 'Your karma' : 'Sign in to earn'}</a><a class="chip" href="/leaderboard">${icon('trophy')} Leaderboard</a></p>
   </div>
   <div><h3 class="mini-h">${d.karma.period === 'week' ? 'Top karma this week' : 'Top karma of all time'}</h3>${d.karma.rows.length ? karmaList(d.karma.rows) : `<p class="muted small">Nobody yet. <a href="${ctx.user ? '/top/today' : '/login?next=/top/today'}">Upvote a launch</a> and you top the board.</p>`}</div>
@@ -237,7 +239,7 @@ export function homePage(ctx: Ctx, d: { today: Product[]; featured: Product[]; y
 </section>
 ${karmaPromo(ctx, d)}
 ${invitePromo(ctx, d)}
-${d.featured.length ? `<h2 class="section-h">Featured</h2>${board(ctx, d.featured, false)}` : ''}
+${d.featured.length ? `<h2 class="section-h">Featured <a class="small" href="/pricing">get Featured</a></h2>${board(ctx, d.featured, false)}` : ''}
 <h2 class="section-h">Launching today <span class="muted small">resets at 00:00 UTC</span></h2>
 ${board(ctx, d.today) || `<p class="empty">Nothing launched yet today. <a href="/submit">Be first</a>: first launch of the day gets the top spot until someone beats it.</p>`}
 ${d.yesterday.length ? `<h2 class="section-h">Yesterday’s winners</h2>${board(ctx, d.yesterday.slice(0, 3))}` : ''}
@@ -1002,6 +1004,65 @@ ${m.codes ? inviteCodesCard(m.codes) : ''}
 <h2 class="section-h">Top inviters this week <a class="small" href="/leaderboard">full board</a></h2>
 ${d.inviters.length ? invitersList(d.inviters) : '<p class="empty">Nobody yet. One invite that launches puts you at #1.</p>'}
 <p class="muted small">It counts once per new member, the first time a listing they submitted goes live. Inviting yourself does not count.</p>`,
+  })
+}
+
+/**
+ * /pricing: what is free and what the Featured slot costs. The price and the days are the
+ * checkout's own (config.featureUsd, config.featureDays), and every other number is the
+ * constant the code runs on, so the page cannot drift from what a buyer is charged.
+ */
+export function pricingPage(ctx: Ctx, d: { featureUsd: number; featureDays: number; /** CoinPay checkout is set up. */ payments: boolean; /** Featured listings the homepage row shows. */ homeSlots: number; /** Karma per free Featured week. */ perCredit: number; invitesPerPerson: number; inviteBonusDays: number; /** The signed-in member's live listings that can take the slot. */ listings: Product[] }): string {
+  const price = `$${d.featureUsd}`
+  const featuring = (p: Product) => (p.featuredUntil && p.featuredUntil > Date.now() ? `Featured until ${new Date(p.featuredUntil).toISOString().slice(0, 10)}` : p.domain)
+  // The real path to the checkout is the "Feature it" card on a listing's own page.
+  const cta = d.listings.length
+    ? `<div class="card" id="pricing-cta"><h2>${icon('star')} Feature a listing</h2>
+<ol class="board">${d.listings.map((p) => `<li class="row-item"><a class="row-main" href="/p/${esc(p.slug)}">${logoImg(p, 36)}<span class="row-text"><b>${esc(p.name)}</b><span class="muted">${esc(featuring(p))}</span></span></a><a class="btn small-btn" href="/p/${esc(p.slug)}#feature">Feature it</a></li>`).join('')}</ol></div>`
+    : `<p><a class="btn" id="pricing-cta" href="/submit">${icon('rocket')} Launch your product</a></p>
+<p class="muted small">${ctx.user ? 'You have no live listing yet. Launch one, then come back to feature it.' : 'Already launched? Open your listing and choose “Feature it”. Or <a href="/login?next=/pricing">sign in</a>: the listings you submitted or claimed are then shown here.'}</p>`
+  return layout({
+    ctx,
+    title: 'Pricing · built.indie',
+    description: `Listing a product on built.indie is free. Featured costs ${price} for ${d.featureDays} days, or is free with invites, karma and codes.`,
+    path: '/pricing',
+    body: `<section class="hero">
+  <h1>Pricing</h1>
+  <p class="lede">Listing a product is free. Featured costs <b>${esc(price)} for ${d.featureDays} days</b>.</p>
+  ${d.listings.length ? '' : cta}
+</section>
+${d.listings.length ? cta : ''}
+<div class="card" id="free"><h2>${icon('rocket')} Launch: free</h2>
+<p class="muted">Paste your product’s URL on the <a href="/submit">launch page</a> and it is listed. It costs nothing and needs no account.</p></div>
+<div class="card" id="featured"><h2>${icon('star')} Featured: ${esc(price)} for ${d.featureDays} days</h2>
+<ul class="muted">
+  <li>The homepage has a Featured row above today’s board. It shows up to ${d.homeSlots} Featured listings, most upvoted first.</li>
+  <li>The listing is on the <a href="/top/featured">Featured board</a> and under the “★ Featured now” filter in <a href="/search?has=featured">Browse</a>.</li>
+  <li>Its page shows the ★ Featured label until the days run out.</li>
+  <li>Each payment adds ${d.featureDays} days to one listing. Days add up: new days start where the current ones end.</li>
+  <li>${esc(ADULT_LABEL)} listings cannot be Featured.</li>
+</ul></div>
+<div class="card" id="buy"><h2>${icon('dollar')} How to buy</h2>
+${
+  d.payments
+    ? `<ol class="muted">
+  <li>Open the page of your live listing.</li>
+  <li>Open “Feature it”, enter your email and press “Pay ${esc(price)}”.</li>
+  <li>You are sent to CoinPay's checkout page, where you pick any coin or PayPal. The receipt goes to your email.</li>
+  <li>The Featured days start when CoinPay confirms the payment.</li>
+</ol>
+<p class="muted small">You need a live listing that is not in the ${esc(ADULT_LABEL)} category, and an email address. Paying on the site needs no account.</p>
+<p class="muted small">From the terminal: <code>BUILTINDIE_KEY=bi_… builtindie feature &lt;slug&gt;</code> prints the checkout link. That needs an API key from <a href="/me">your page</a> and a listing you submitted or claimed. The API call <code>POST /api/v1/products/&lt;slug&gt;/feature</code> and the MCP tool <code>feature_paid</code> do the same (<a href="/help">API, CLI and MCP</a>).</p>`
+    : '<p class="muted">Featuring is not set up on this server yet. The free ways below still work.</p>'
+}</div>
+<div class="card" id="free-featured"><h2>${icon('trophy')} Get Featured free</h2>
+<ul class="muted">
+  <li><a href="/invite">Invite a maker</a>: every new member who signs up through your invite link and launches a listing earns you a credit for a free Featured week (${d.featureDays} days). No cap.</li>
+  <li><a href="/help#karma">Karma</a>: every ${d.perCredit} karma earns a credit for a free Featured week. Members earn karma for launching, upvoting, reviewing, commenting and sharing.</li>
+  <li><a href="/invite#codes">Invite codes</a>: each member has ${d.invitesPerPerson} single-use invite codes. When someone new signs up with one, you both get ${d.inviteBonusDays} Featured days.</li>
+  <li><a href="/me#redeem">Credit codes</a>: redeem a code on your page and its Featured days go to your balance.</li>
+</ul>
+<p class="muted small">Credits and Featured days go on a live listing you submitted or own: a credit from the listing’s page or <a href="/invite">Invite</a>, Featured days from the listing’s page or <a href="/me#redeem">your page</a>. It is the same Featured slot a payment buys.</p></div>`,
   })
 }
 
