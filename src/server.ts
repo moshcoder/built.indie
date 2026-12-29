@@ -16,7 +16,7 @@ import { Store, type Comment, type Product, type Review, type User, type Window 
 import { privateAddress } from './fetch.js'
 import { ADULT, ADULT_LABEL, CATEGORY_LABELS, isAdult, parseQuery, queryString, search, wantsAdult, type Result } from './browse.js'
 import { BULK_BASE, BULK_LIMITS, BULK_SCRIPT_PATH, GUIDED_SCRIPT_PATH, SHARE_SCRIPT_PATH, bulkScript, bulkWidget, createBulk, guidedScript, guidedWidget, mountBulk, shareScript, sweepStaged, type Bulk } from './bulk.js'
-import { badgeSvg, launchBadgeSvg, boardPage, bulkPage, browsePage, cardImage, claimBadgeSnippet, claimMarkdown, claimPage, editPage, esc, helpPage, homePage, inviteLanding, invitePage, leaderboardPage, loginPage, makerPage, mePage, messagePage, productPage, submitPage, tagsPage, type CommentView, type Ctx, type InviterRow, type ReviewView } from './html.js'
+import { badgeSvg, launchBadgeSvg, boardPage, bulkPage, browsePage, cardImage, claimBadgeSnippet, claimMarkdown, claimPage, editPage, esc, helpPage, homePage, inviteLanding, invitePage, leaderboardPage, loginPage, makerPage, mePage, messagePage, pricingPage, productPage, submitPage, tagsPage, type CommentView, type Ctx, type InviterRow, type ReviewView } from './html.js'
 import { normalizeTag } from './tags.js'
 import { siteLeaderboard } from './leaderboard.js'
 import { HOW_TO_EARN, SHARE_NETWORKS } from './karma.js'
@@ -104,6 +104,8 @@ class Limiter {
 }
 
 const WINDOWS: Window[] = ['today', 'week', 'month', 'all', 'new', 'featured']
+/** How many Featured listings the homepage row shows (most upvoted first); /pricing states the same number. */
+const HOME_FEATURED = 3
 
 export function createApp(deps: Deps) {
   const { service } = deps
@@ -298,7 +300,7 @@ export function createApp(deps: Deps) {
 
   // Boards.
   app.get('/', async (c) =>
-    page(c, homePage(ctxOf(c), { today: store.list('today'), featured: store.list('featured', 3), yesterday: store.onDay(new Date(Date.now() - 86400_000).toISOString().slice(0, 10), 3), stats: store.count(), inviters: await inviters(5), karma: await topKarma(5), featureDays: config.featureDays, featureUsd: config.featureUsd })),
+    page(c, homePage(ctxOf(c), { today: store.list('today'), featured: store.list('featured', HOME_FEATURED), yesterday: store.onDay(new Date(Date.now() - 86400_000).toISOString().slice(0, 10), 3), stats: store.count(), inviters: await inviters(5), karma: await topKarma(5), featureDays: config.featureDays, featureUsd: config.featureUsd })),
   )
   app.get('/top/:window', (c) => {
     const w = c.req.param('window') as Window
@@ -353,6 +355,12 @@ export function createApp(deps: Deps) {
   })
   app.get('/tags', (c) => page(c, tagsPage(ctxOf(c), store.tagCounts())))
   app.get('/help', (c) => page(c, helpPage(ctxOf(c))))
+  // What it costs. The price and the days are the ones the checkout charges (config), never typed twice.
+  app.get('/pricing', (c) => {
+    const user = sessionUser(c)
+    const listings = user ? store.mine(user.id).filter((p) => p.status === 'live' && !isAdult(p)) : []
+    return page(c, pricingPage(ctxOf(c), { featureUsd: config.featureUsd, featureDays: config.featureDays, payments: Boolean(config.coinpay), homeSlots: HOME_FEATURED, perCredit: service.karma.perCredit, invitesPerPerson: INVITES_PER_PERSON, inviteBonusDays: INVITE_BONUS_DAYS, listings }))
+  })
 
   // Bulk launch: the page, its script (our CSP takes no inline script) and the API (src/bulk.ts).
   const bulk = deps.bulk ?? createBulk({ service })
@@ -941,12 +949,12 @@ export function createApp(deps: Deps) {
   })
   app.get('/sitemap.xml', (c) => {
     const all = search(store.allLive(), parseQuery({}), { limit: 0 })
-    const urls = ['/', '/search', '/tags', '/top/today', '/top/week', '/top/month', '/top/all', '/new', '/submit', '/help', '/invite', '/leaderboard', ...all.facets.category.map((f) => `/c/${f.value}`), ...store.tagCounts().map((t) => `/t/${encodeURIComponent(t.tag)}`), ...store.list('all', 5000).map((p) => `/p/${p.slug}`)]
+    const urls = ['/', '/search', '/tags', '/top/today', '/top/week', '/top/month', '/top/all', '/new', '/submit', '/pricing', '/help', '/invite', '/leaderboard', ...all.facets.category.map((f) => `/c/${f.value}`), ...store.tagCounts().map((t) => `/t/${encodeURIComponent(t.tag)}`), ...store.list('all', 5000).map((p) => `/p/${p.slug}`)]
     return c.body(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${origin}${u}</loc></url>`).join('')}</urlset>`, 200, { 'content-type': 'application/xml' })
   })
   app.get('/robots.txt', (c) => c.text(`User-agent: *\nAllow: /\nDisallow: /p/*/edit\nSitemap: ${origin}/sitemap.xml\n`))
   app.get('/llms.txt', (c) =>
-    c.text(`# built.indie\n\n> Launch your indie product with one URL. built.indie reads your homepage (meta tags, Open Graph, JSON-LD, llms.txt, OpenSite, OpenProfile), saves the logo and screenshots, and puts it on a daily upvote board. Free, open source, no account.\n\n## API\n\n- [Help](${origin}/help): JSON API, CLI, TUI and MCP\n- [Today](${origin}/api/v1/products?window=today): today's launches as JSON\n- [Launch](${origin}/help#api): POST /api/v1/products {"url": "..."}\n- [MCP](${origin}/help#mcp): claude mcp add builtindie -- bunx @profullstack/builtindie mcp\n- [Install](${origin}/install.sh): curl -fsSL ${origin}/install.sh | sh\n- [Feed](${origin}/feed.xml): RSS of every launch\n- [Karma](${origin}/help#karma): members earn karma for launching, voting, reviewing, commenting and sharing; every ${service.karma.perCredit} karma is a free Featured week. GET /api/v1/karma (your key), GET /api/v1/leaderboard?board=karma&period=week\n- [Leaderboard](${origin}/leaderboard): top karma (default) and top inviters; JSON at /leaderboard/karma.json?period=week\n- [Comments and reviews](${origin}/help#api): GET/POST /api/v1/products/<slug>/comments, GET/POST /api/v1/products/<slug>/reviews, POST /api/v1/products/<slug>/share\n`),
+    c.text(`# built.indie\n\n> Launch your indie product with one URL. built.indie reads your homepage (meta tags, Open Graph, JSON-LD, llms.txt, OpenSite, OpenProfile), saves the logo and screenshots, and puts it on a daily upvote board. Free, open source, no account.\n\n## API\n\n- [Help](${origin}/help): JSON API, CLI, TUI and MCP\n- [Today](${origin}/api/v1/products?window=today): today's launches as JSON\n- [Launch](${origin}/help#api): POST /api/v1/products {"url": "..."}\n- [MCP](${origin}/help#mcp): claude mcp add builtindie -- bunx @profullstack/builtindie mcp\n- [Install](${origin}/install.sh): curl -fsSL ${origin}/install.sh | sh\n- [Feed](${origin}/feed.xml): RSS of every launch\n- [Karma](${origin}/help#karma): members earn karma for launching, voting, reviewing, commenting and sharing; every ${service.karma.perCredit} karma is a free Featured week. GET /api/v1/karma (your key), GET /api/v1/leaderboard?board=karma&period=week\n- [Leaderboard](${origin}/leaderboard): top karma (default) and top inviters; JSON at /leaderboard/karma.json?period=week\n- [Comments and reviews](${origin}/help#api): GET/POST /api/v1/products/<slug>/comments, GET/POST /api/v1/products/<slug>/reviews, POST /api/v1/products/<slug>/share\n\n## Pricing\n\n- [Pricing](${origin}/pricing): listing a product is free; Featured is $${config.featureUsd} for ${config.featureDays} days, or free with invites, karma and codes\n`),
   )
   app.get('/.well-known/openprofile.md', (c) =>
     c.body(`# built.indie\n\n- **Kind**: organization\n- **Web**: ${origin}\n- **Avatar**: ${origin}/icon-512.png\n\nLaunch your indie product with one URL.\n\n## Accounts\n\n- ${'https://github.com/moshcoder/built.indie'}\n- https://pit.world/ring\n\n## Topics\n\n- indie\n- launches\n- startups\n\n## Operator\n\n- **Name**: Profullstack, Inc.\n- **Profile**: https://profullstack.com/.well-known/openprofile.md\n`, 200, { 'content-type': 'text/markdown; charset=utf-8', 'access-control-allow-origin': '*' }),

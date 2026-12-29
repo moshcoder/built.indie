@@ -10,7 +10,7 @@ import { Store, slugify } from '../src/db.ts'
 import { autofetch, normalizeUrl, privateAddress, readLlms, robotsBlocks, splitTitle, videoFrom } from '../src/fetch.ts'
 import { dimensions, Media, sniff } from '../src/media.ts'
 import { clientIp, createApp } from '../src/server.ts'
-import { BuiltIndie, CLAIM_PREFIX, publicTxt } from '../src/service.ts'
+import { BuiltIndie, CLAIM_PREFIX, INVITE_BONUS_DAYS, INVITES_PER_PERSON, publicTxt } from '../src/service.ts'
 import { initialState, onKey } from '../src/tui.ts'
 import { glyph, icon } from '../src/icons.ts'
 import { cleanTags, inferTags, normalizeTag, tagsFor } from '../src/tags.ts'
@@ -1019,6 +1019,81 @@ describe('Featured via a CoinPay hosted checkout session', () => {
     expect(body).toMatchObject({ checkout_url: 'https://coinpayportal.com/checkout/cs_test1', checkout_session_id: 'cs_test1', methods: ['USDC_POL', 'BTC', 'PAYPAL'], usd: 19, days: 7 })
     expect(cp.sent[0]!.body).toMatchObject({ customer_email: 'owner@acme.test', account_id: owner.id })
     expect(store.paymentBySession('cs_test1')).not.toBeNull()
+  })
+
+  test('/pricing: 200, the price and the days are the config the checkout charges, and the call to action is the launch page', async () => {
+    const cp = fakeCoinPay()
+    const { call, service } = setup(fakeWeb(), {}, cp.config)
+    const { featureUsd, featureDays } = service.config
+    const res = await call('/pricing')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('text/html')
+    const page = await res.text()
+    expect(page).toContain('Listing a product is free.')
+    expect(page).toContain(`Featured costs <b>$${featureUsd} for ${featureDays} days</b>`)
+    expect(page).toContain(`Featured: $${featureUsd} for ${featureDays} days`)
+    expect(page).toContain(`press “Pay $${featureUsd}”`)
+    expect(page).toContain(`every ${service.karma.perCredit} karma`)
+    expect(page).toContain(`each member has ${INVITES_PER_PERSON} single-use invite codes`)
+    expect(page).toContain(`you both get ${INVITE_BONUS_DAYS} Featured days`)
+    expect(page).toContain('<link rel="canonical" href="https://built.indie.pit.world/pricing">')
+    expect(page).not.toContain('—')
+    // Signed out: one call to action, the launch page; signing in comes back here.
+    expect(page).toContain('<a class="btn" id="pricing-cta" href="/submit">')
+    expect(page.match(/id="pricing-cta"/g)).toHaveLength(1)
+    expect(page).toContain('href="/login?next=/pricing"')
+    // The pages it sends people to exist.
+    for (const path of ['/submit', '/top/featured', '/search?has=featured', '/invite', '/help', '/login?next=/pricing']) expect(`${path} ${(await call(path)).status}`).toBe(`${path} 200`)
+
+    // Another price and length: the page and the checkout change together, from the same two values.
+    service.config.featureUsd = 29
+    service.config.featureDays = 10
+    const changed = await (await call('/pricing')).text()
+    expect(changed).toContain('Featured costs <b>$29 for 10 days</b>')
+    expect(changed).toContain('press “Pay $29”')
+    expect(changed).not.toContain(`$${featureUsd}`)
+    expect(changed).not.toContain(`${featureDays} days`)
+    await launch(call)
+    expect((await call('/p/acme/feature', form({ email: 'guest@example.com' }))).status).toBe(303)
+    expect(cp.sent[0]!.body).toMatchObject({ amount: 29, metadata: { days: 10 } })
+  })
+
+  test('/pricing: a member with a live listing is sent to its Feature card; without CoinPay the page says so', async () => {
+    const { call, mail, store } = setup()
+    await call('/login', form({ email: 'ann@example.com' }))
+    const token = mail.at(-1)!.text.match(/token=([\w-]+)/)![1]!
+    const cookie = (await call(`/auth/verify?token=${token}`)).headers.get('set-cookie')!.split(';')[0]!
+    const as = (init: RequestInit = {}) => ({ ...init, headers: { ...(init.headers as Record<string, string>), cookie } })
+    // Signed in with nothing live yet: still the launch page.
+    expect(await (await call('/pricing', as())).text()).toContain('<a class="btn" id="pricing-cta" href="/submit">')
+    await call('/submit', as(form({ url: 'acme.test' })))
+    await call('/p/acme/edit', as(form({ action: 'publish', name: 'Acme' })))
+    expect(store.bySlug('acme')!.status).toBe('live')
+    const page = await (await call('/pricing', as())).text()
+    expect(page).toContain('id="pricing-cta"')
+    expect(page).toContain('<a class="btn small-btn" href="/p/acme#feature">Feature it</a>')
+    expect(page).not.toContain('<a class="btn" id="pricing-cta" href="/submit">')
+    // That address is the listing's own Feature card.
+    expect(await (await call('/p/acme', as())).text()).toContain('<details class="card" id="feature"')
+    // Nobody else's listing is offered, and no CoinPay means no pay steps.
+    expect(await (await call('/pricing')).text()).not.toContain('/p/acme#feature')
+    expect(page).toContain('Featuring is not set up on this server yet.')
+    expect(page).not.toContain('press “Pay')
+  })
+
+  test('/pricing is linked from the header, the footer, the homepage, the sitemap, llms.txt and the WebMCP page index', async () => {
+    const { call, service } = setup()
+    const { featureUsd, featureDays } = service.config
+    const home = await (await call('/')).text()
+    expect(home).toContain('<a href="/pricing">Pricing</a>')
+    expect(home).toContain('<a href="/pricing">Featured pricing</a>')
+    expect(home).toContain('"pricing":"/pricing"')
+    // Header nav, footer link and the two Featured promos on the homepage.
+    expect(home.match(/href="\/pricing"/g)!.length).toBeGreaterThanOrEqual(4)
+    // Any other page: the header and the footer.
+    expect((await (await call('/help')).text()).match(/href="\/pricing"/g)!.length).toBeGreaterThanOrEqual(2)
+    expect(await (await call('/sitemap.xml')).text()).toContain('<loc>https://built.indie.pit.world/pricing</loc>')
+    expect(await (await call('/llms.txt')).text()).toContain(`- [Pricing](https://built.indie.pit.world/pricing): listing a product is free; Featured is $${featureUsd} for ${featureDays} days`)
   })
 })
 
