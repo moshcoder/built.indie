@@ -158,6 +158,24 @@ const SOCIALS: [string, RegExp][] = [
 
 export const SOCIAL_KINDS = SOCIALS.map(([k]) => k)
 
+/**
+ * True only when Discord's public invite API says the invite is gone (expired or unknown).
+ * Anything else (live, rate limited, Discord down, not JSON) keeps the link: we never
+ * drop a maker's invite on a guess.
+ */
+export async function discordInviteDead(link: string, o: FetchOptions = {}): Promise<boolean> {
+  const code = link.match(/(?:discord\.gg|discord\.com\/invite)\/([A-Za-z0-9-]+)/)?.[1]
+  if (!code) return false
+  try {
+    const r = await safeFetch(`https://discord.com/api/v10/invites/${encodeURIComponent(code)}`, { ...o, accept: 'application/json', maxBytes: 64 * 1024, timeoutMs: 5000 })
+    if (r.status !== 404) return false
+    const body = JSON.parse(new TextDecoder().decode(r.body)) as { code?: number }
+    return body.code === 10006 || body.code === 50270
+  } catch {
+    return false
+  }
+}
+
 /** A YouTube, Vimeo or Loom link or embed, as a privacy-friendly embed URL; or a direct video file. */
 export function videoFrom(raw: string): Video | null {
   let u: URL
@@ -545,15 +563,27 @@ export async function autofetch(input: string, o: FetchOptions = {}): Promise<Si
 
   // Socials: sameAs, twitter:site, and links on the page.
   const socials: Record<string, string> = {}
+  const discords: string[] = []
   const addSocial = (raw: string | null) => {
     if (!raw) return
-    for (const [kind, re] of SOCIALS) if (!socials[kind] && re.test(raw)) socials[kind] = raw.replace(/\/+$/, '')
+    for (const [kind, re] of SOCIALS) {
+      if (!re.test(raw)) continue
+      const clean = raw.replace(/\/+$/, '')
+      // Discord invites expire: keep every candidate and pick the first live one below.
+      if (kind === 'discord') discords.includes(clean) || discords.push(clean)
+      else socials[kind] ??= clean
+    }
   }
   for (const s of [...asArray(org?.sameAs), ...asArray(app?.sameAs), ...asArray(site?.sameAs)]) addSocial(absolute(s))
   const handle = (m['twitter:site'] ?? m['twitter:creator'] ?? '').replace(/^@/, '')
   if (/^[A-Za-z0-9_]{1,15}$/.test(handle)) socials.x ??= `https://x.com/${handle}`
   for (const a of profile?.accounts ?? []) addSocial(a)
   for (const l of facts.links) addSocial(l)
+  for (const d of discords.slice(0, 3)) {
+    if (await discordInviteDead(d, o)) continue
+    socials.discord = d
+    break
+  }
 
   // Tags: what the site declares (opensite.json, keywords meta, article:tag, JSON-LD keywords,
   // category and genre, manifest categories); else topics read from its own words.

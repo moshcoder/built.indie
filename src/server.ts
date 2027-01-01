@@ -1123,11 +1123,13 @@ export function createApp(deps: Deps) {
 
   app.post('/api/v1/products/:slug/:action{(publish|refetch|verify|feature)}', async (c) => {
     const action = c.req.param('action')
-    const p = action === 'verify' ? live(c.req.param('slug')) : owned(c)
-    if (!p) return c.json(action === 'verify' ? { error: 'no such product' } : NEEDS_KEY, action === 'verify' ? 404 : 401)
+    // The admin bearer may re-read any listing (unclaimed ones have no owner to press the button).
+    const adminRefetch = action === 'refetch' && isAdmin(c)
+    const p = action === 'verify' ? live(c.req.param('slug')) : adminRefetch ? store.bySlug(c.req.param('slug') ?? '') : owned(c)
+    if (!p) return c.json(action === 'verify' || adminRefetch ? { error: 'no such product' } : NEEDS_KEY, action === 'verify' || adminRefetch ? 404 : 401)
     try {
       if (action === 'publish') return c.json(apiProduct(service.publish(p)))
-      if (!readLimit.allow(`read:${ip(c)}`)) return c.json({ error: 'too many reads from you; wait a few minutes' }, 429)
+      if (!adminRefetch && !readLimit.allow(`read:${ip(c)}`)) return c.json({ error: 'too many reads from you; wait a few minutes' }, 429)
       if (action === 'refetch') return c.json(apiProduct(await service.refetch(p)))
       if (action === 'verify') return c.json({ verified: await service.verify(p) })
       const b = await body(c)
