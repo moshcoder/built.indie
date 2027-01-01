@@ -712,7 +712,7 @@ export function claimPage(ctx: Ctx, d: { product: Product; record: { name: strin
 ${done ? `<p class="note">You own this listing${d.result?.method === 'badge' ? ' (we found your badge)' : ''}. <a href="/p/${esc(p.slug)}/edit">Edit it</a>${d.result?.method === 'badge' ? '' : `, then add the <a href="/p/${esc(p.slug)}#badge">badge</a>`}.</p>` : `
 ${p.ownerId ? '<p class="note">Someone already claimed this listing. If you own the domain, adding your record below moves it to you.</p>' : ''}
 ${d.result && !d.result.ok ? `<p class="note error" role="alert">We did not find the badge or the record yet at ${d.result.looked.map((n) => `<code>${esc(n)}</code>`).join(' or ')}. DNS can take a few minutes; try again.</p>` : ''}
-<p class="muted">Prove you control <b>${esc(p.domain)}</b>, either way: put your badge on the homepage (easiest), or add a TXT record at your DNS host. Then check.</p>
+<p class="muted">Prove you control <b>${esc(p.domain)}</b>, either way: put your badge on the homepage (easiest), or add a TXT record at your DNS host. Then check. Once it is yours, <b>Re-read my homepage</b> on the edit page refreshes the logo, pictures and social links whenever you change your site.</p>
 <div class="card" id="badge-claim">
   <h2 class="mini-h">1. The badge on your homepage (easiest)</h2>
   <p class="muted small">Put either badge on <b>${esc(p.url)}</b> and deploy. Both use your unique id, so they prove the site is yours, make your link here a followed link, and earn the ✓ in one step. They must be in the page’s HTML, not added by JavaScript.</p>

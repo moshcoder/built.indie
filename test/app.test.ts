@@ -109,6 +109,24 @@ const form = (data: Record<string, string>) => ({ method: 'POST', headers: { 'co
 const json = (data: unknown, headers: Record<string, string> = {}) => ({ method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', ...headers }, body: JSON.stringify(data) })
 
 describe('autofetch', () => {
+  test('drops a Discord invite that Discord says is expired, keeps the next live one', async () => {
+    const home = HOME.replace('<a href="https://discord.gg/acme">Discord</a>', '<a href="https://discord.gg/OldDead1">Discord</a><a href="https://discord.gg/NewLive1">Join</a>')
+    const web = fakeWeb({
+      'https://acme.test/': () => new Response(home, { headers: { 'content-type': 'text/html' } }),
+      'https://discord.com/api/v10/invites/OldDead1': () => Response.json({ message: 'Invite is expired.', code: 50270 }, { status: 404 }),
+      'https://discord.com/api/v10/invites/NewLive1': () => Response.json({ code: 'NewLive1', expires_at: null, guild: { name: 'Acme' } }),
+    })
+    const r = await autofetch('acme.test', { fetch: web.fetch, resolve: web.resolve })
+    expect(r.socials.discord).toBe('https://discord.gg/NewLive1')
+  })
+
+  test('an unknown invite is dropped; an unreachable Discord API keeps the link', async () => {
+    const dead = fakeWeb({ 'https://discord.com/api/v10/invites/acme': () => Response.json({ message: 'Unknown Invite', code: 10006 }, { status: 404 }) })
+    expect((await autofetch('acme.test', { fetch: dead.fetch, resolve: dead.resolve })).socials.discord).toBeUndefined()
+    const down = fakeWeb({ 'https://discord.com/api/v10/invites/acme': () => new Response('bad gateway', { status: 502 }) })
+    expect((await autofetch('acme.test', { fetch: down.fetch, resolve: down.resolve })).socials.discord).toBe('https://discord.gg/acme')
+  })
+
   test('reads everything a homepage offers', async () => {
     const web = fakeWeb()
     const r = await autofetch('acme.test', { fetch: web.fetch, resolve: web.resolve })
@@ -586,6 +604,22 @@ describe('the site', () => {
     expect(store.backfillTags()).toBe(1)
     expect(store.bySlug('nightcell')!.tags).toEqual(['tactical', 'game'])
     expect(store.bySlug('acme')!.tags).toEqual(['invoicing', 'freelancers', 'business', 'finance'])
+  })
+
+  test('the admin bearer re-reads an unclaimed listing; nobody else can', async () => {
+    let home = HOME
+    const { call, store } = setup(fakeWeb({ 'https://acme.test/': () => new Response(home, { headers: { 'content-type': 'text/html' } }) }))
+    await call('/submit', form({ url: 'acme.test' }))
+    expect(store.bySlug('acme')!.ownerId).toBeNull()
+    expect(store.bySlug('acme')!.socials.discord).toBe('https://discord.gg/acme')
+    home = HOME.replace('https://discord.gg/acme', 'https://discord.gg/acmenew')
+    expect((await call('/api/v1/products/acme/refetch', { method: 'POST' })).status).toBe(401)
+    expect((await call('/api/v1/products/acme/refetch', { method: 'POST', headers: { authorization: 'Bearer wrong' } })).status).toBe(401)
+    expect(store.bySlug('acme')!.socials.discord).toBe('https://discord.gg/acme')
+    const r = await call('/api/v1/products/acme/refetch', { method: 'POST', headers: { authorization: 'Bearer admin-key-0123456789' } })
+    expect(r.status).toBe(200)
+    expect(store.bySlug('acme')!.socials.discord).toBe('https://discord.gg/acmenew')
+    expect((await call('/api/v1/products/nope/refetch', { method: 'POST', headers: { authorization: 'Bearer admin-key-0123456789' } })).status).toBe(404)
   })
 
   test('the admin takes a listing down', async () => {
